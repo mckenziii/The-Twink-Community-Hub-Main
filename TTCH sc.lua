@@ -4083,35 +4083,52 @@ end -- Ping scope
 
 -- ========== AUTO TAB ==========
 -- Auto Hold: while on, holds the left mouse button down. Input into Roblox is executor-
--- dependent, so we try three methods in order and use the first that works:
---   1. mouse1press / mouse1release  (true hold: one press down, one release -- no loop)
---   2. VirtualUser:Button1Down/Up   (momentary -> re-asserted every frame while held)
---   3. VirtualInputManager          (momentary -> re-asserted every frame while held)
--- The status line names the live method, or says if none are available, so a game/executor
--- that ignores virtual input is obvious instead of silently doing nothing. Released on
--- toggle-off and on hub unload so the button is never left stuck down.
+-- dependent, so we try several methods and use the first the executor actually exposes:
+--   1. mouse1press / mouse1release  (true hold: press down once, release once -- no loop)
+--   2. mouse1click                  (no hold API: rapid-click every frame as a stand-in)
+--   3. VirtualUser:Button1Down/Up   (momentary -> re-asserted every frame while held)
+--   4. VirtualInputManager          (momentary -> re-asserted every frame while held)
+-- Executor input helpers live in the bare env on some executors and only in getgenv() on
+-- others, so we look in both. The status line names the live method so a game/executor that
+-- ignores virtual input is obvious instead of silently doing nothing.
+-- Toggleable from the switch, the `autohold` / `ah` command, or a rebindable key (chip below).
+-- Released on toggle-off and on hub unload so the button is never left stuck down.
 do
-local COL, make, connect, RunService, player = H.COL, H.make, H.connect, H.RunService, H.player
+local COL, make, round, click, connect = H.COL, H.make, H.round, H.click, H.connect
+local RunService, UIS, player = H.RunService, H.UIS, H.player
 local page = H.autoPage
+
+-- executor globals, from the bare env or getgenv() (whichever has them)
+local genv = (getgenv and getgenv()) or {}
+local m1press = mouse1press or genv.mouse1press
+local m1release = mouse1release or genv.mouse1release
+local m1click = mouse1click or genv.mouse1click
 
 local VirtualUser
 pcall(function() VirtualUser = game:GetService("VirtualUser") end)
 
--- pick the best available method once; returns the method key or nil
 local function pickMethod()
-	if mouse1press and mouse1release then return "press" end
+	if m1press and m1release then return "press" end
+	if m1click then return "click" end
 	if VirtualUser then return "vu" end
 	local ok = pcall(game.GetService, game, "VirtualInputManager")
 	if ok then return "vim" end
 	return nil
 end
 
-local METHOD_LABEL = { press = "mouse1press", vu = "VirtualUser", vim = "VirtualInputManager" }
+local METHOD_LABEL = {
+	press = "mouse1press (hold)",
+	click = "mouse1click (rapid)",
+	vu = "VirtualUser",
+	vim = "VirtualInputManager",
+}
 
--- send a single down/up with the chosen method; returns true on success
+-- press/release the button once with the chosen method; returns true on success
 local function send(method, down)
 	if method == "press" then
-		return pcall(down and mouse1press or mouse1release)
+		return pcall(down and m1press or m1release)
+	elseif method == "click" then
+		return down and pcall(m1click) or true -- clicks are momentary; nothing to release
 	elseif method == "vu" then
 		local cam = workspace.CurrentCamera
 		local cf = cam and cam.CFrame or CFrame.new()
@@ -4134,20 +4151,23 @@ local function send(method, down)
 end
 
 local available = pickMethod()
+local UNSUPPORTED = "unsupported: no virtual-input API found in this executor"
 
 H.row(page, 0, "Auto Hold")
 local status = make("TextLabel", {
 	Size = UDim2.new(1, 0, 0, 18),
-	Position = UDim2.new(0, 0, 0, 30),
+	Position = UDim2.new(0, 0, 0, 28),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.Gotham,
 	TextSize = 12,
 	TextColor3 = COL.sub,
-	Text = available and "off" or "unsupported: no virtual-input API in this executor",
+	Text = available and "off" or UNSUPPORTED,
 	TextXAlignment = Enum.TextXAlignment.Left,
+	TextWrapped = true,
 }, page)
 
 local held, conn = false, nil
+
 H.autoHoldRelease = function() -- cleanup hook calls this so we never leave the button stuck down
 	if conn then
 		conn:Disconnect()
@@ -4161,19 +4181,20 @@ H.autoHoldRelease = function() -- cleanup hook calls this so we never leave the 
 	end
 end
 
-H.makeSwitch(page, 0, false, function(state)
+-- makeSwitch returns (setter, toggle): setter only updates visuals, toggle also fires onChanged
+local _, fireToggle = H.makeSwitch(page, 0, false, function(state)
 	if not state then
 		H.autoHoldRelease()
-		status.Text = available and "off" or "unsupported: no virtual-input API in this executor"
+		status.Text = available and "off" or UNSUPPORTED
 		return
 	end
 	if not available then
-		status.Text = "unsupported: no virtual-input API in this executor"
+		status.Text = UNSUPPORTED
 		return
 	end
 	held = true
 	local ok = send(available, true)
-	-- momentary methods need the down re-sent each frame to stay held; mouse1press latches on its own
+	-- "press" latches on its own; every other method is momentary, so re-send each frame
 	if available ~= "press" then
 		conn = connect(RunService.Heartbeat, function()
 			if held then
@@ -4185,6 +4206,63 @@ H.makeSwitch(page, 0, false, function(state)
 		and ("holding left click via " .. METHOD_LABEL[available])
 		or ("tried " .. METHOD_LABEL[available] .. " but it errored")
 end)
+
+-- rebindable toggle key (same bind system as Fly: the key maps to the `autohold` command)
+local awaitingAutoKey = false
+H.row(page, 56, "Toggle key")
+local autoKeyBtn = make("TextButton", {
+	Size = UDim2.new(0, 90, 0, 26),
+	Position = UDim2.new(1, -90, 0, 54),
+	BackgroundColor3 = COL.element,
+	Font = Enum.Font.GothamMedium,
+	TextSize = 12,
+	TextColor3 = COL.text,
+	Text = "-", -- H.refreshKeys() paints the real bind at startup
+	AutoButtonColor = false,
+	BorderSizePixel = 0,
+}, page)
+round(autoKeyBtn, 6)
+H.keyRefreshers[#H.keyRefreshers + 1] = function()
+	if not awaitingAutoKey then
+		autoKeyBtn.Text = H.keyFor("autohold")
+	end
+end
+connect(autoKeyBtn.MouseButton1Click, function()
+	click()
+	awaitingAutoKey = true
+	autoKeyBtn.Text = "press key"
+end)
+connect(UIS.InputBegan, function(i)
+	if not awaitingAutoKey or i.UserInputType ~= Enum.UserInputType.Keyboard then
+		return
+	end
+	local kc = i.KeyCode
+	local ignore = {
+		Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift,
+		Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl,
+		Enum.KeyCode.LeftAlt, Enum.KeyCode.RightAlt, Enum.KeyCode.Unknown,
+	}
+	for _, m in ipairs(ignore) do
+		if kc == m then
+			return
+		end
+	end
+	awaitingAutoKey = false
+	H.setBind("autohold", kc.Name)
+end)
+
+-- exported so the `autohold` command and a bound key can drive the same toggle + state.
+-- fireToggle flips the switch AND runs the onChanged callback above, so all three entry
+-- points (switch, command, key) stay in sync.
+H.AutoHold = {
+	toggle = fireToggle,
+	isOn = function()
+		return held
+	end,
+	available = function()
+		return available
+	end,
+}
 end -- Auto scope
 
 -- ========== SETTINGS ==========
@@ -9312,6 +9390,23 @@ add{
 		if _G.ScriptHubCleanup then
 			_G.ScriptHubCleanup()
 		end
+	end,
+}
+add{
+	name = "autohold",
+	alias = { "ah" },
+	group = "Combat",
+	help = "Hold left mouse button (toggle)",
+	bindable = true,
+	run = function()
+		if not (H.AutoHold and H.AutoHold.toggle) then
+			return "auto hold unavailable"
+		end
+		H.AutoHold.toggle()
+		if not H.AutoHold.available() then
+			return "auto hold: no virtual-input API in this executor"
+		end
+		return "auto hold " .. (H.AutoHold.isOn() and "on" or "off")
 	end,
 }
 
