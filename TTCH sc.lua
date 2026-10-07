@@ -620,7 +620,7 @@ round(make("Frame", {
 }, titleBar), 4)
 
 make("TextLabel", {
-	Size = UDim2.new(1, -66, 1, 0),
+	Size = UDim2.new(1, -100, 1, 0),
 	Position = UDim2.new(0, 26, 0, 0),
 	BackgroundTransparency = 1,
 	Font = Enum.Font.GothamBold,
@@ -629,6 +629,51 @@ make("TextLabel", {
 	Text = "The Twink Community Hub",
 	TextXAlignment = Enum.TextXAlignment.Left,
 }, titleBar)
+
+-- search icon: opens the script search palette (built in the command-bar scope as
+-- H.openSearch, which exists by the time anyone clicks). Sits just left of the key chip.
+local searchBtn = make("TextButton", {
+	Size = UDim2.new(0, 24, 0, 20),
+	Position = UDim2.new(1, -66, 0, 8),
+	BackgroundColor3 = COL.element,
+	Text = "",
+	BorderSizePixel = 0,
+	AutoButtonColor = false,
+}, titleBar)
+round(searchBtn, 6)
+-- magnifier drawn from a ring + a handle so it needs no image asset
+local lens = make("Frame", {
+	Size = UDim2.new(0, 9, 0, 9),
+	Position = UDim2.new(0, 6, 0, 4),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+}, searchBtn)
+round(lens, 5)
+local lensStroke = make("UIStroke", { Color = COL.sub, Thickness = 1.5 }, lens)
+local handle = make("Frame", {
+	Size = UDim2.new(0, 5, 0, 2),
+	Position = UDim2.new(0, 14, 0, 13),
+	BackgroundColor3 = COL.sub,
+	BorderSizePixel = 0,
+	Rotation = 45,
+}, searchBtn)
+round(handle, 1)
+connect(searchBtn.MouseEnter, function()
+	tween(searchBtn, { BackgroundColor3 = COL.stroke })
+	lensStroke.Color = COL.text
+	handle.BackgroundColor3 = COL.text
+end)
+connect(searchBtn.MouseLeave, function()
+	tween(searchBtn, { BackgroundColor3 = COL.element })
+	lensStroke.Color = COL.sub
+	handle.BackgroundColor3 = COL.sub
+end)
+connect(searchBtn.MouseButton1Click, function()
+	click()
+	if H.openSearch then
+		H.openSearch()
+	end
+end)
 
 local keyChip = make("TextButton", {
 	Size = UDim2.new(0, 28, 0, 20),
@@ -8108,8 +8153,174 @@ local function openHelp()
 			emit(s.group)
 		end
 	end
+	-- tab features aren't typed commands, so they aren't in ORDER; document them here
+	rows[#rows + 1] = { text = "TAB FEATURES (toggles in the window, not chat commands)", header = true }
+	rows[#rows + 1] = { text = "Larp > Map Shifter   -   toggle: local stress test, nudges every anchored map part (client-side only)" }
+	rows[#rows + 1] = { text = "Larp > Ping Spoofer   -   type ms in the box: fakes your ping readout + adds real delay to your own sends (client-side only)" }
+	rows[#rows + 1] = { text = "Auto > Auto Hold   -   toggle: holds your left mouse button down until turned off" }
 	listWindow("HelpUI", "Twink Hub Commands", rows)
 end
+
+-- ---------------- script search palette ----------------
+-- Opened by the title-bar magnifier (H.openSearch). A text box + live-filtered list of
+-- everything you can run: all chat commands, plus the tab toggles. Type to filter; matches
+-- whose name starts with what you typed sort to the top (IY-style). Click a row to run it.
+local SEARCH_FEATURES = {
+	{ title = "Map Shifter", sub = "Larp tab - local stress test (toggle)", search = "map shifter larp stress lag", tab = "Larp" },
+	{ title = "Ping Spoofer", sub = "Larp tab - fake ping + send delay", search = "ping spoofer latency larp", tab = "Larp" },
+	{ title = "Auto Hold", sub = "Auto tab - hold left click (toggle)", search = "auto hold click mouse auto", tab = "Auto" },
+}
+
+local function openSearch()
+	local existing = gui:FindFirstChild("SearchUI")
+	if existing then
+		H.popOut(existing, function() existing:Destroy() end)
+		return
+	end
+
+	-- build the full entry list once per open
+	local entries = {}
+	for _, spec in ipairs(ORDER) do
+		if not spec.debug then
+			local names = spec.name
+			for _, a in ipairs(spec.alias or {}) do names = names .. " " .. a end
+			entries[#entries + 1] = {
+				title = _G.prefix .. signature(spec),
+				sub = spec.help or "",
+				search = (names .. " " .. (spec.help or "")):lower(),
+				starts = spec.name:lower(),
+				run = function() hubRunCommand(spec.name) end,
+			}
+		end
+	end
+	for _, ft in ipairs(SEARCH_FEATURES) do
+		entries[#entries + 1] = {
+			title = ft.title, sub = ft.sub, search = ft.search:lower(), starts = ft.title:lower(),
+			run = function() H.selectTab(ft.tab) end,
+		}
+	end
+
+	local f = make("Frame", {
+		Name = "SearchUI",
+		Size = UDim2.new(0, 360, 0, 400),
+		Position = UDim2.new(0.5, -180, 0.5, -200),
+		BackgroundColor3 = COL.bg,
+		BorderSizePixel = 0,
+		Active = true,
+	}, gui)
+	round(f, 10)
+	make("UIStroke", { Color = COL.stroke, Thickness = 1 }, f)
+	H.makeResizable(f, 360, 400)
+
+	local bar = make("TextLabel", {
+		Size = UDim2.new(1, -44, 0, 34),
+		Position = UDim2.new(0, 14, 0, 2),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		TextSize = 15,
+		TextColor3 = COL.text,
+		Text = "Search Scripts",
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, f)
+	bar.Active = true
+	H.chrome(f, { header = 38, title = bar })
+
+	local box = make("TextBox", {
+		Size = UDim2.new(1, -20, 0, 30),
+		Position = UDim2.new(0, 10, 0, 42),
+		BackgroundColor3 = COL.element,
+		Font = Enum.Font.Gotham,
+		TextSize = 13,
+		TextColor3 = COL.text,
+		PlaceholderText = "type a script name...",
+		PlaceholderColor3 = COL.sub,
+		Text = "",
+		ClearTextOnFocus = false,
+		BorderSizePixel = 0,
+	}, f)
+	round(box, 6)
+
+	local sc = make("ScrollingFrame", {
+		Size = UDim2.new(1, -20, 1, -84),
+		Position = UDim2.new(0, 10, 0, 78),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 4,
+		ScrollBarImageColor3 = COL.sub,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+	}, f)
+	local layout = make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, sc)
+
+	local function render(query)
+		for _, ch in ipairs(sc:GetChildren()) do
+			if ch:IsA("TextButton") then ch:Destroy() end
+		end
+		query = (query or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+		local hits = {}
+		for _, e in ipairs(entries) do
+			if query == "" or e.search:find(query, 1, true) then
+				hits[#hits + 1] = e
+			end
+		end
+		table.sort(hits, function(a, b)
+			local as = a.starts:sub(1, #query) == query
+			local bs = b.starts:sub(1, #query) == query
+			if as ~= bs then return as end -- startswith matches first
+			return a.starts < b.starts
+		end)
+		for i, e in ipairs(hits) do
+			local btn = make("TextButton", {
+				Size = UDim2.new(1, -6, 0, 38),
+				BackgroundColor3 = COL.element,
+				Text = "",
+				AutoButtonColor = true,
+				BorderSizePixel = 0,
+				LayoutOrder = i,
+			}, sc)
+			round(btn, 6)
+			make("TextLabel", {
+				Size = UDim2.new(1, -16, 0, 18),
+				Position = UDim2.new(0, 10, 0, 3),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.GothamMedium,
+				TextSize = 13,
+				TextColor3 = COL.text,
+				Text = e.title,
+				TextXAlignment = Enum.TextXAlignment.Left,
+			}, btn)
+			make("TextLabel", {
+				Size = UDim2.new(1, -16, 0, 14),
+				Position = UDim2.new(0, 10, 0, 20),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.Gotham,
+				TextSize = 11,
+				TextColor3 = COL.sub,
+				Text = e.sub,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+			}, btn)
+			connect(btn.MouseButton1Click, function()
+				click()
+				H.popOut(f, function() f:Destroy() end)
+				pcall(e.run)
+			end)
+		end
+		sc.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y / H.scaleOf(sc) + 6)
+	end
+
+	connect(box:GetPropertyChangedSignal("Text"), function() render(box.Text) end)
+	connect(layout:GetPropertyChangedSignal("AbsoluteContentSize"), function()
+		sc.CanvasSize = UDim2.new(0, 0, 0, layout.AbsoluteContentSize.Y / H.scaleOf(sc) + 6)
+	end)
+
+	H.makeDraggable(f, bar)
+	H.animateAll(f)
+	H.popIn(f)
+	render("")
+	pcall(function() box:CaptureFocus() end)
+end
+
+H.openSearch = openSearch
 
 local function openBindHelp()
 	local rows = { { text = "bind <action> <key>   e.g.  bind fly x", header = true } }
