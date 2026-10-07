@@ -788,6 +788,7 @@ local movePage = makeTab("Movement")
 local world = {}
 world.page = makeTab("World")
 local toolsPage = makeTab("Tools")
+H.larpPage = makeTab("Larp") -- straight onto H: the core chunk can't spare another local
 
 -- The Debug tab is gated to specific user IDs: for anyone else it's never even created, so
 -- there's no UI to find.
@@ -3781,6 +3782,243 @@ end
 connect(toolsLayout:GetPropertyChangedSignal("AbsoluteContentSize"), sizeToolsCanvas)
 sizeToolsCanvas()
 end -- Tools scope
+
+-- ========== LARP TAB ==========
+-- Map Shifter: a stress test. Every model in the workspace (nested models ride along with
+-- their parent's PivotTo) and every loose part gets nudged one inch, alternating +X / -X so
+-- the map jiggles in place instead of drifting off.
+-- Local-only: player characters are skipped (yours replicates to everyone; pushing theirs
+-- fights replication and freezes them on your screen), and so is anything holding an
+-- unanchored part this client physically owns, since those moves replicate to the server
+-- and every other player. Anchored parts never replicate from a client, so they're safe.
+-- Target rate is one pass per 0.2 ms. Roblox can't wait less than a frame, so each Heartbeat
+-- runs as many passes as 0.2 ms intervals fit in the frame, capped at MAX_FRAME_MS of work so
+-- the client never locks up hard enough that you can't flip the switch back off.
+do
+local connect, COL, make, RunService, Players = H.connect, H.COL, H.make, H.RunService, H.Players
+local page = H.larpPage
+
+local INCH = 2.54 / 28 -- studs: Roblox's 1 stud = 28 cm
+local INTERVAL = 0.0002 -- seconds between passes (0.2 ms)
+local MAX_FRAME_MS = 50 -- per-frame work cap; raise it for more lag, at the cost of control
+local IDLE_TEXT = "off - moves every map model 1 inch every 0.2 ms (local only)"
+
+local Larp = { conn = nil, dir = 1, pending = 0 }
+
+-- would moving this part replicate to other players? Only an unanchored part we own does.
+-- Without the executor's isnetworkowner we can't tell, so every unanchored part counts.
+local function replicates(part)
+	if part.Anchored then
+		return false
+	end
+	if isnetworkowner then
+		local ok, owned = pcall(isnetworkowner, part)
+		return not ok or owned
+	end
+	return true
+end
+
+local function modelReplicates(model)
+	for _, d in ipairs(model:GetDescendants()) do
+		if d:IsA("BasePart") and replicates(d) then
+			return true
+		end
+	end
+	return false
+end
+
+-- top-most models (moved whole via PivotTo) + parts that aren't inside any model.
+-- Folders etc. are walked through; Terrain, the camera, characters, and anything that would
+-- replicate (see above) are skipped.
+function Larp.collect()
+	local models, parts = {}, {}
+	local chars = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr.Character then
+			chars[plr.Character] = true
+		end
+	end
+	local function walk(inst)
+		for _, ch in ipairs(inst:GetChildren()) do
+			if ch:IsA("Model") then
+				if not chars[ch] and not modelReplicates(ch) then
+					models[#models + 1] = ch
+				end
+			elseif ch:IsA("BasePart") then
+				if ch ~= workspace.Terrain and not replicates(ch) then
+					parts[#parts + 1] = ch
+				end
+				walk(ch) -- parts can parent other parts
+			elseif not ch:IsA("Camera") then
+				walk(ch)
+			end
+		end
+	end
+	walk(workspace)
+	return models, parts
+end
+
+function Larp.shift(models, parts, dx)
+	local offset = Vector3.new(dx, 0, 0)
+	for _, m in ipairs(models) do
+		if m.Parent then
+			m:PivotTo(m:GetPivot() + offset)
+		end
+	end
+	for _, p in ipairs(parts) do
+		if p.Parent then
+			p.CFrame += offset
+		end
+	end
+end
+
+local function stop()
+	if Larp.conn then
+		Larp.conn:Disconnect()
+		Larp.conn = nil
+	end
+	if Larp.pending ~= 0 then
+		local models, parts = Larp.collect()
+		pcall(Larp.shift, models, parts, -Larp.pending) -- put the map back where it started
+	end
+	Larp.pending, Larp.dir = 0, 1
+end
+
+H.row(page, 0, "Map Shifter")
+local status = make("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 18),
+	Position = UDim2.new(0, 0, 0, 30),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.Gotham,
+	TextSize = 12,
+	TextColor3 = COL.sub,
+	Text = IDLE_TEXT,
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, page)
+
+H.makeSwitch(page, 0, false, function(state)
+	stop()
+	if not state then
+		status.Text = IDLE_TEXT
+		return
+	end
+	local backlog = 0
+	Larp.conn = connect(RunService.Heartbeat, function(dt)
+		-- whole passes owed for this frame; leftover carries over, the unpaid backlog doesn't
+		backlog += dt / INTERVAL
+		local want = math.floor(backlog)
+		backlog -= want
+		local t0 = os.clock()
+		local models, parts = Larp.collect()
+		local done = 0
+		while done < want and (os.clock() - t0) * 1000 < MAX_FRAME_MS do
+			local dx = INCH * Larp.dir
+			local ok, err = pcall(Larp.shift, models, parts, dx)
+			if not ok then
+				status.Text = "error: " .. tostring(err)
+				return
+			end
+			Larp.pending += dx
+			Larp.dir = -Larp.dir
+			done += 1
+		end
+		status.Text = ("%d models + %d parts, %d/%d passes, %.0f ms"):format(
+			#models, #parts, done, want, (os.clock() - t0) * 1000)
+	end)
+end)
+end -- Larp scope
+
+-- ========== PING TAB (Larp) ==========
+-- Self-only latency tool. Type a ping in ms; blank or 0 restores normal.
+-- Two effects, both on THIS client only:
+--   1) GetNetworkPing is hooked to report the typed value, so the hub's own ping readout
+--      (and any in-game UI that reads it) shows your number.
+--   2) your OWN outgoing FireServer / InvokeServer calls are delayed by that many ms, so the
+--      latency is real round-trip, not just a cosmetic number. checkcaller() keeps the hub's
+--      own sends untouched. There is no "server-side" knob: the server derives your ping from
+--      real packet timing, so delaying your own sends (above) is the only honest way to raise
+--      what it sees -- nothing here can make the server believe an arbitrary number.
+-- The hook stays installed for the session (metamethod hooks don't un-hook cleanly); it is
+-- transparent whenever the value is 0/unset, so turning it off is instant.
+do
+local connect, COL, make = H.connect, H.COL, H.make
+local page = H.larpPage
+
+_G.TwinkFakePingMs = _G.TwinkFakePingMs or 0 -- 0 = off; read live by the hook below
+
+local haveHook = hookmetamethod and getnamecallmethod and checkcaller
+if haveHook and not _G.TwinkPingHook then
+	_G.TwinkPingHook = true
+	pcall(function()
+		local old
+		old = hookmetamethod(game, "__namecall", function(self, ...)
+			local ms = _G.TwinkFakePingMs
+			if ms and ms > 0 and typeof(self) == "Instance" then
+				local method = getnamecallmethod()
+				if method == "GetNetworkPing" then
+					return ms / 1000 -- engine reports ping in SECONDS
+				elseif (method == "FireServer" or method == "InvokeServer") and not checkcaller() then
+					task.wait(ms / 1000) -- real added round-trip on our own outgoing traffic
+				end
+			end
+			return old(self, ...)
+		end)
+	end)
+end
+
+H.row(page, 70, "Ping Spoofer")
+local pingStatus = make("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 18),
+	Position = UDim2.new(0, 0, 0, 130),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.Gotham,
+	TextSize = 12,
+	TextColor3 = COL.sub,
+	Text = haveHook and "off" or "unsupported: executor lacks hookmetamethod",
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, page)
+
+local pingBox = make("TextBox", {
+	Size = UDim2.new(1, 0, 0, 28),
+	Position = UDim2.new(0, 0, 0, 98),
+	BackgroundColor3 = COL.element,
+	Font = Enum.Font.Gotham,
+	TextSize = 13,
+	TextColor3 = COL.text,
+	PlaceholderText = "ping in ms (blank = off)",
+	PlaceholderColor3 = COL.sub,
+	Text = "",
+	ClearTextOnFocus = false,
+	BorderSizePixel = 0,
+}, page)
+H.round(pingBox, 6)
+
+connect(pingBox.FocusLost, function(enter)
+	if not enter then
+		return
+	end
+	local txt = pingBox.Text:gsub("%s+", "")
+	if txt == "" or txt == "0" then
+		_G.TwinkFakePingMs = 0
+		pingBox.Text = ""
+		pingStatus.Text = "off"
+		return
+	end
+	local n = tonumber(txt)
+	if not n or n < 0 then
+		pingStatus.Text = "enter a number of ms (e.g. 250)"
+		return
+	end
+	n = math.floor(n + 0.5)
+	if not haveHook then
+		pingStatus.Text = "unsupported: executor lacks hookmetamethod"
+		return
+	end
+	_G.TwinkFakePingMs = n
+	pingBox.Text = tostring(n)
+	pingStatus.Text = ("reporting %d ms + delaying your sends by %d ms"):format(n, n)
+end)
+end -- Ping scope
 
 -- ========== SETTINGS ==========
 -- Cog (bottom-left) opens a panel for theming + config save/load.
@@ -10493,6 +10731,7 @@ end)
 
 _G.ScriptHubCleanup = function()
 	chatActive = false -- leave the __namecall hook installed but transparent (can't un-hook cleanly)
+	_G.TwinkFakePingMs = 0 -- same deal for the ping hook: make it transparent
 	for _, c in ipairs(conns) do
 		c:Disconnect()
 	end
