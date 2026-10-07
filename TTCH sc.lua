@@ -4094,15 +4094,14 @@ local release = mouse1release
 
 -- VirtualInputManager fallback: send a down/up at the current cursor position.
 local function vimButton(down)
-	local vim = game:FindService and game:GetService("VirtualInputManager")
-	if not vim then
+	local ok, vim = pcall(game.GetService, game, "VirtualInputManager")
+	if not ok or not vim then
 		return false
 	end
 	local m = H.player:GetMouse()
-	local ok = pcall(function()
+	return pcall(function()
 		vim:SendMouseButtonEvent(m.X, m.Y, 0, down, game, 0)
 	end)
-	return ok
 end
 
 local function holdDown()
