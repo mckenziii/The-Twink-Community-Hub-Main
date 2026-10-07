@@ -789,6 +789,7 @@ local world = {}
 world.page = makeTab("World")
 local toolsPage = makeTab("Tools")
 H.larpPage = makeTab("Larp") -- straight onto H: the core chunk can't spare another local
+H.autoPage = makeTab("Auto")
 
 -- The Debug tab is gated to specific user IDs: for anyone else it's never even created, so
 -- there's no UI to find.
@@ -4034,6 +4035,80 @@ connect(pingBox.FocusLost, function(enter)
 	pingStatus.Text = ("reporting %d ms + delaying your sends by %d ms"):format(n, n)
 end)
 end -- Ping scope
+
+-- ========== AUTO TAB ==========
+-- Auto Hold: while on, holds the left mouse button down. Uses the executor's mouse1press/
+-- mouse1release (standard virtual-input helpers); if they're missing we fall back to
+-- VirtualInputManager. Released automatically when toggled off or when the hub unloads.
+do
+local COL, make = H.COL, H.make
+local page = H.autoPage
+
+local press = mouse1press -- executor virtual-input helpers (nil if unavailable)
+local release = mouse1release
+
+-- VirtualInputManager fallback: send a down/up at the current cursor position.
+local function vimButton(down)
+	local vim = game:FindService and game:GetService("VirtualInputManager")
+	if not vim then
+		return false
+	end
+	local m = H.player:GetMouse()
+	local ok = pcall(function()
+		vim:SendMouseButtonEvent(m.X, m.Y, 0, down, game, 0)
+	end)
+	return ok
+end
+
+local function holdDown()
+	if press then
+		pcall(press)
+	else
+		vimButton(true)
+	end
+end
+
+local function holdUp()
+	if release then
+		pcall(release)
+	else
+		vimButton(false)
+	end
+end
+
+local supported = (mouse1press and mouse1release) and true or false
+
+H.row(page, 0, "Auto Hold")
+local status = make("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 18),
+	Position = UDim2.new(0, 0, 0, 30),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.Gotham,
+	TextSize = 12,
+	TextColor3 = COL.sub,
+	Text = supported and "off" or "off (using VirtualInputManager fallback)",
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, page)
+
+local held = false
+H.autoHoldRelease = function() -- cleanup hook calls this so we never leave the button stuck down
+	if held then
+		held = false
+		holdUp()
+	end
+end
+
+H.makeSwitch(page, 0, false, function(state)
+	if state then
+		held = true
+		holdDown()
+		status.Text = "holding left click"
+	else
+		H.autoHoldRelease()
+		status.Text = supported and "off" or "off (using VirtualInputManager fallback)"
+	end
+end)
+end -- Auto scope
 
 -- ========== SETTINGS ==========
 -- Cog (bottom-left) opens a panel for theming + config save/load.
@@ -10747,6 +10822,7 @@ end)
 _G.ScriptHubCleanup = function()
 	chatActive = false -- leave the __namecall hook installed but transparent (can't un-hook cleanly)
 	_G.TwinkFakePingMs = 0 -- same deal for the ping hook: make it transparent
+	if H.autoHoldRelease then pcall(H.autoHoldRelease) end -- don't leave LMB stuck down
 	for _, c in ipairs(conns) do
 		c:Disconnect()
 	end
