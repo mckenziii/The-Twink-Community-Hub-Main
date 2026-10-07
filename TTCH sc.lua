@@ -4082,45 +4082,58 @@ end)
 end -- Ping scope
 
 -- ========== AUTO TAB ==========
--- Auto Hold: while on, holds the left mouse button down. Uses the executor's mouse1press/
--- mouse1release (standard virtual-input helpers); if they're missing we fall back to
--- VirtualInputManager. Released automatically when toggled off or when the hub unloads.
+-- Auto Hold: while on, holds the left mouse button down. Input into Roblox is executor-
+-- dependent, so we try three methods in order and use the first that works:
+--   1. mouse1press / mouse1release  (true hold: one press down, one release -- no loop)
+--   2. VirtualUser:Button1Down/Up   (momentary -> re-asserted every frame while held)
+--   3. VirtualInputManager          (momentary -> re-asserted every frame while held)
+-- The status line names the live method, or says if none are available, so a game/executor
+-- that ignores virtual input is obvious instead of silently doing nothing. Released on
+-- toggle-off and on hub unload so the button is never left stuck down.
 do
-local COL, make = H.COL, H.make
+local COL, make, connect, RunService, player = H.COL, H.make, H.connect, H.RunService, H.player
 local page = H.autoPage
 
-local press = mouse1press -- executor virtual-input helpers (nil if unavailable)
-local release = mouse1release
+local VirtualUser
+pcall(function() VirtualUser = game:GetService("VirtualUser") end)
 
--- VirtualInputManager fallback: send a down/up at the current cursor position.
-local function vimButton(down)
-	local ok, vim = pcall(game.GetService, game, "VirtualInputManager")
-	if not ok or not vim then
-		return false
-	end
-	local m = H.player:GetMouse()
-	return pcall(function()
-		vim:SendMouseButtonEvent(m.X, m.Y, 0, down, game, 0)
-	end)
+-- pick the best available method once; returns the method key or nil
+local function pickMethod()
+	if mouse1press and mouse1release then return "press" end
+	if VirtualUser then return "vu" end
+	local ok = pcall(game.GetService, game, "VirtualInputManager")
+	if ok then return "vim" end
+	return nil
 end
 
-local function holdDown()
-	if press then
-		pcall(press)
-	else
-		vimButton(true)
+local METHOD_LABEL = { press = "mouse1press", vu = "VirtualUser", vim = "VirtualInputManager" }
+
+-- send a single down/up with the chosen method; returns true on success
+local function send(method, down)
+	if method == "press" then
+		return pcall(down and mouse1press or mouse1release)
+	elseif method == "vu" then
+		local cam = workspace.CurrentCamera
+		local cf = cam and cam.CFrame or CFrame.new()
+		return pcall(function()
+			if down then
+				VirtualUser:Button1Down(Vector2.new(0, 0), cf)
+			else
+				VirtualUser:Button1Up(Vector2.new(0, 0), cf)
+			end
+		end)
+	elseif method == "vim" then
+		local ok, vim = pcall(game.GetService, game, "VirtualInputManager")
+		if not ok or not vim then return false end
+		local m = player:GetMouse()
+		return pcall(function()
+			vim:SendMouseButtonEvent(m.X, m.Y, 0, down, game, 0)
+		end)
 	end
+	return false
 end
 
-local function holdUp()
-	if release then
-		pcall(release)
-	else
-		vimButton(false)
-	end
-end
-
-local supported = (mouse1press and mouse1release) and true or false
+local available = pickMethod()
 
 H.row(page, 0, "Auto Hold")
 local status = make("TextLabel", {
@@ -4130,27 +4143,47 @@ local status = make("TextLabel", {
 	Font = Enum.Font.Gotham,
 	TextSize = 12,
 	TextColor3 = COL.sub,
-	Text = supported and "off" or "off (using VirtualInputManager fallback)",
+	Text = available and "off" or "unsupported: no virtual-input API in this executor",
 	TextXAlignment = Enum.TextXAlignment.Left,
 }, page)
 
-local held = false
+local held, conn = false, nil
 H.autoHoldRelease = function() -- cleanup hook calls this so we never leave the button stuck down
+	if conn then
+		conn:Disconnect()
+		conn = nil
+	end
 	if held then
 		held = false
-		holdUp()
+		if available then
+			send(available, false)
+		end
 	end
 end
 
 H.makeSwitch(page, 0, false, function(state)
-	if state then
-		held = true
-		holdDown()
-		status.Text = "holding left click"
-	else
+	if not state then
 		H.autoHoldRelease()
-		status.Text = supported and "off" or "off (using VirtualInputManager fallback)"
+		status.Text = available and "off" or "unsupported: no virtual-input API in this executor"
+		return
 	end
+	if not available then
+		status.Text = "unsupported: no virtual-input API in this executor"
+		return
+	end
+	held = true
+	local ok = send(available, true)
+	-- momentary methods need the down re-sent each frame to stay held; mouse1press latches on its own
+	if available ~= "press" then
+		conn = connect(RunService.Heartbeat, function()
+			if held then
+				send(available, true)
+			end
+		end)
+	end
+	status.Text = ok
+		and ("holding left click via " .. METHOD_LABEL[available])
+		or ("tried " .. METHOD_LABEL[available] .. " but it errored")
 end)
 end -- Auto scope
 
