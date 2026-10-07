@@ -4213,14 +4213,13 @@ local function setHold(state)
 	end
 	held = true
 	local ok = send(available, true)
-	-- "press" latches on its own; every other method is momentary, so re-send each frame
-	if available ~= "press" then
-		conn = connect(RunService.Heartbeat, function()
-			if held then
-				send(available, true)
-			end
-		end)
-	end
+	-- hold forever: re-assert the button-down every frame for ALL methods, so nothing (a real
+	-- click, the game, a focus change) can quietly release it. Only toggling off stops it.
+	conn = connect(RunService.Heartbeat, function()
+		if held then
+			send(available, true)
+		end
+	end)
 	setLight(true)
 	status.Text = ok
 		and ("holding left click via " .. METHOD_LABEL[available])
