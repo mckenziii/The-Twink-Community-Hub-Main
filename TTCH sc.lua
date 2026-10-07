@@ -3993,6 +3993,21 @@ local pingBox = make("TextBox", {
 }, page)
 H.round(pingBox, 6)
 
+-- digits only: strip anything non-numeric as it's typed/pasted. A guard flag stops our own
+-- corrective write from re-triggering the signal.
+local filtering = false
+connect(pingBox:GetPropertyChangedSignal("Text"), function()
+	if filtering then
+		return
+	end
+	local digits = pingBox.Text:gsub("%D", "")
+	if digits ~= pingBox.Text then
+		filtering = true
+		pingBox.Text = digits
+		filtering = false
+	end
+end)
+
 connect(pingBox.FocusLost, function(enter)
 	if not enter then
 		return
