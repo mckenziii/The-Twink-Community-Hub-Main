@@ -3830,7 +3830,7 @@ sizeToolsCanvas()
 end -- Tools scope
 
 -- ========== LARP TAB ==========
--- Map Shifter: a stress test. Every model in the workspace (nested models ride along with
+-- Stress Tester: nudges the map to load your client. Every model in the workspace (nested models ride along with
 -- their parent's PivotTo) and every loose part gets nudged one inch, alternating +X / -X so
 -- the map jiggles in place instead of drifting off.
 -- Local-only: player characters are skipped (yours replicates to everyone; pushing theirs
@@ -3930,7 +3930,7 @@ local function stop()
 	Larp.pending, Larp.dir = 0, 1
 end
 
-H.row(page, 0, "Stress Test")
+H.row(page, 0, "Stress Tester")
 local status = make("TextLabel", {
 	Size = UDim2.new(1, 0, 0, 18),
 	Position = UDim2.new(0, 0, 0, 30),
@@ -8286,7 +8286,7 @@ local function openHelp()
 	end
 	-- tab features aren't typed commands, so they aren't in ORDER; document them here
 	rows[#rows + 1] = { text = "TAB FEATURES (toggles in the window, not chat commands)", header = true }
-	rows[#rows + 1] = { text = "Larp > Stress Test   -   toggle: local stress test, nudges every anchored map part (client-side only)" }
+	rows[#rows + 1] = { text = "Larp > Stress Tester   -   toggle: local stress test, nudges every anchored map part (client-side only)" }
 	rows[#rows + 1] = { text = "Larp > Ping Spoofer   -   type ms in the box: fakes your ping readout + adds real delay to your own sends (client-side only)" }
 	rows[#rows + 1] = { text = "Auto > Auto Hold   -   toggle: holds your left mouse button down until turned off" }
 	listWindow("HelpUI", "Twink Hub Commands", rows)
@@ -8297,7 +8297,7 @@ end
 -- everything you can run: all chat commands, plus the tab toggles. Type to filter; matches
 -- whose name starts with what you typed sort to the top (IY-style). Click a row to run it.
 local SEARCH_FEATURES = {
-	{ title = "Stress Test", sub = "Larp tab - local stress test (toggle)", search = "stress test map shifter larp lag", tab = "Larp" },
+	{ title = "Stress Tester", sub = "Larp tab - local stress test (toggle)", search = "stress tester larp lag", tab = "Larp" },
 	{ title = "Ping Spoofer", sub = "Larp tab - fake ping + send delay", search = "ping spoofer latency larp", tab = "Larp" },
 	{ title = "Auto Hold", sub = "Auto tab - hold left click (toggle)", search = "auto hold click mouse auto", tab = "Auto" },
 }
