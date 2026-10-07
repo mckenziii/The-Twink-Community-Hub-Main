@@ -4166,6 +4166,23 @@ local status = make("TextLabel", {
 	TextWrapped = true,
 }, page)
 
+-- RGB state light (replaces the toggle switch): red = off, green = on. Toggled by the key
+-- below or the autohold command -- clicking a GUI switch moved the real mouse onto the hub,
+-- so the held click landed on the menu instead of the game.
+local LIGHT_OFF = Color3.fromRGB(221, 71, 71)
+local LIGHT_ON = Color3.fromRGB(80, 200, 110)
+local light = make("Frame", {
+	Size = UDim2.new(0, 16, 0, 16),
+	Position = UDim2.new(1, -24, 0, 3),
+	BackgroundColor3 = LIGHT_OFF,
+	BorderSizePixel = 0,
+}, page)
+round(light, 8)
+make("UIStroke", { Color = COL.stroke, Thickness = 1 }, light)
+local function setLight(on)
+	light.BackgroundColor3 = on and LIGHT_ON or LIGHT_OFF
+end
+
 local held, conn = false, nil
 
 H.autoHoldRelease = function() -- cleanup hook calls this so we never leave the button stuck down
@@ -4181,15 +4198,17 @@ H.autoHoldRelease = function() -- cleanup hook calls this so we never leave the 
 	end
 end
 
--- makeSwitch returns (setter, toggle): setter only updates visuals, toggle also fires onChanged
-local _, fireToggle = H.makeSwitch(page, 0, false, function(state)
+-- single enable/disable path; the key and the autohold command both call this
+local function setHold(state)
 	if not state then
 		H.autoHoldRelease()
 		status.Text = available and "off" or UNSUPPORTED
+		setLight(false)
 		return
 	end
 	if not available then
 		status.Text = UNSUPPORTED
+		setLight(false)
 		return
 	end
 	held = true
@@ -4202,10 +4221,11 @@ local _, fireToggle = H.makeSwitch(page, 0, false, function(state)
 			end
 		end)
 	end
+	setLight(true)
 	status.Text = ok
 		and ("holding left click via " .. METHOD_LABEL[available])
 		or ("tried " .. METHOD_LABEL[available] .. " but it errored")
-end)
+end
 
 -- rebindable toggle key (same bind system as Fly: the key maps to the `autohold` command)
 local awaitingAutoKey = false
@@ -4251,11 +4271,12 @@ connect(UIS.InputBegan, function(i)
 	H.setBind("autohold", kc.Name)
 end)
 
--- exported so the `autohold` command and a bound key can drive the same toggle + state.
--- fireToggle flips the switch AND runs the onChanged callback above, so all three entry
--- points (switch, command, key) stay in sync.
+-- exported so the `autohold` command and a bound key drive the same toggle + state; both
+-- entry points go through setHold, which also repaints the RGB light, so they stay in sync.
 H.AutoHold = {
-	toggle = fireToggle,
+	toggle = function()
+		setHold(not held)
+	end,
 	isOn = function()
 		return held
 	end,
