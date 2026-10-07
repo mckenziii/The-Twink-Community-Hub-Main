@@ -4183,9 +4183,10 @@ local function setLight(on)
 	light.BackgroundColor3 = on and LIGHT_ON or LIGHT_OFF
 end
 
-local held, conn = false, nil
+local held, conn, holdGen = false, nil, 0 -- holdGen invalidates a stale loop after a quick off/on
 
 H.autoHoldRelease = function() -- cleanup hook calls this so we never leave the button stuck down
+	holdGen += 1 -- any loop/spawn from a previous enable sees the mismatch and stops
 	if conn then
 		conn:Disconnect()
 		conn = nil
@@ -4212,21 +4213,64 @@ local function setHold(state)
 		return
 	end
 	held = true
+	holdGen += 1
+	local gen = holdGen
+	setLight(true)
 	local ok = send(available, true)
-	-- mouse1press is a real button-down: press once and it stays held until we release it, so
-	-- NO per-frame loop (re-pressing each frame reads as rapid clicking). The other methods are
-	-- momentary events, so they must be re-asserted each frame to stay held.
+
 	if available ~= "press" then
+		-- momentary methods (mouse1click / VirtualUser / VirtualInputManager) send one event, so
+		-- re-assert every frame to stay held
 		conn = connect(RunService.Heartbeat, function()
-			if held then
+			if held and holdGen == gen then
 				send(available, true)
 			end
 		end)
+		status.Text = ok and ("holding left click via " .. METHOD_LABEL[available])
+			or ("tried " .. METHOD_LABEL[available] .. " but it errored")
+		return
 	end
-	setLight(true)
-	status.Text = ok
-		and ("holding left click via " .. METHOD_LABEL[available])
-		or ("tried " .. METHOD_LABEL[available] .. " but it errored")
+
+	-- mouse1press is a true button-down and stays held on its own -- but a real left click, or an
+	-- engine/respawn hiccup, can quietly release it (button goes up while our light stays green).
+	-- Re-pressing EVERY frame reads as rapid clicking, so instead we watch the button state and
+	-- re-press ONLY when it's actually found UP. If the executor doesn't expose that state, fall
+	-- back to a gentle 1s re-assert so a drop recovers within a second without rapid clicking.
+	status.Text = ok and "holding left click via mouse1press (hold)"
+		or "tried mouse1press but it errored"
+	task.spawn(function()
+		task.wait() -- let the first press register before probing the button state
+		if not held or holdGen ~= gen then
+			return
+		end
+		local reflects = false
+		pcall(function()
+			reflects = UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+		end)
+		if reflects then
+			conn = connect(RunService.Heartbeat, function()
+				if not held or holdGen ~= gen then
+					return
+				end
+				local down = false
+				pcall(function()
+					down = UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+				end)
+				if not down then
+					send("press", true) -- re-hold after a real click or a random release
+				end
+			end)
+			status.Text = "holding left click via mouse1press (auto re-holds if released)"
+		else
+			status.Text = "holding left click via mouse1press (re-held every 1s)"
+			while held and holdGen == gen do
+				task.wait(1)
+				if held and holdGen == gen then
+					send("press", true)
+				end
+			end
+		end
+	end)
 end
 
 -- rebindable toggle key (same bind system as Fly: the key maps to the `autohold` command)
