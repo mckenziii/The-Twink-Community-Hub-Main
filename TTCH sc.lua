@@ -835,6 +835,7 @@ world.page = makeTab("World")
 local toolsPage = makeTab("Tools")
 H.larpPage = makeTab("Larp") -- straight onto H: the core chunk can't spare another local
 H.autoPage = makeTab("Auto")
+H.logPage = makeTab("Logging")
 
 -- The Debug tab is gated to specific user IDs: for anyone else it's never even created, so
 -- there's no UI to find.
@@ -3842,6 +3843,17 @@ end -- Tools scope
 -- the client never locks up hard enough that you can't flip the switch back off.
 do
 local connect, COL, make, RunService, Players = H.connect, H.COL, H.make, H.RunService, H.Players
+
+-- the tab page is a fixed ~122px frame, so Larp's three tools live in a scroller (same as the
+-- Player / ESP tabs). Swapped onto H.larpPage so the Ping + FPS blocks below build into it too.
+H.larpPage = make("ScrollingFrame", {
+	Size = UDim2.new(1, 0, 1, 0),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 3,
+	ScrollBarImageColor3 = COL.sub,
+	CanvasSize = UDim2.new(0, 0, 0, 250),
+}, H.larpPage)
 local page = H.larpPage
 
 local INCH = 2.54 / 28 -- studs: Roblox's 1 stud = 28 cm
@@ -4080,6 +4092,101 @@ connect(pingBox.FocusLost, function(enter)
 	pingStatus.Text = ("reporting %d ms + delaying your sends by %d ms"):format(n, n)
 end)
 end -- Ping scope
+
+-- ========== FPS SPOOFER (Larp) ==========
+-- Self-only, like the Ping Spoofer. Type an FPS; blank or 0 restores normal. While set:
+--   1) workspace:GetRealPhysicsFPS() is hooked to report your number (with a +-1 wobble so it
+--      reads like a live counter), so game UI / scripts that ask the engine see it.
+--   2) the hub's own FPS overlay shows it too (it reads _G.TwinkFakeFps).
+-- What it can't touch: a game that counts frames itself (RenderStepped ticks or 1/dt) still
+-- sees your real rate -- faking dt would also break every movement/physics script using it.
+-- For a REAL change to your frame rate use the `fpscap` command.
+-- Same hook rules as Ping: installed once, transparent whenever the value is 0.
+do
+local connect, COL, make = H.connect, H.COL, H.make
+local page = H.larpPage
+
+_G.TwinkFakeFps = _G.TwinkFakeFps or 0 -- 0 = off; read live by the hook + the overlay
+
+local haveHook = hookmetamethod and getnamecallmethod
+if haveHook and not _G.TwinkFpsHook then
+	_G.TwinkFpsHook = true
+	pcall(function()
+		local old
+		old = hookmetamethod(game, "__namecall", function(self, ...)
+			local fps = _G.TwinkFakeFps
+			if fps and fps > 0 and getnamecallmethod() == "GetRealPhysicsFPS" then
+				return fps + (math.random() * 2 - 1)
+			end
+			return old(self, ...)
+		end)
+	end)
+end
+
+H.row(page, 164, "FPS Spoofer")
+local fpsStatus = make("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 18),
+	Position = UDim2.new(0, 0, 0, 224),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.Gotham,
+	TextSize = 12,
+	TextColor3 = COL.sub,
+	Text = "off",
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, page)
+
+local fpsBox = make("TextBox", {
+	Size = UDim2.new(1, 0, 0, 28),
+	Position = UDim2.new(0, 0, 0, 192),
+	BackgroundColor3 = COL.element,
+	Font = Enum.Font.Gotham,
+	TextSize = 13,
+	TextColor3 = COL.text,
+	PlaceholderText = "fps (blank = off)",
+	PlaceholderColor3 = COL.sub,
+	Text = "",
+	ClearTextOnFocus = false,
+	BorderSizePixel = 0,
+}, page)
+H.round(fpsBox, 6)
+
+-- digits only, same guard-flag trick as the ping box
+local filtering = false
+connect(fpsBox:GetPropertyChangedSignal("Text"), function()
+	if filtering then
+		return
+	end
+	local digits = fpsBox.Text:gsub("%D", "")
+	if digits ~= fpsBox.Text then
+		filtering = true
+		fpsBox.Text = digits
+		filtering = false
+	end
+end)
+
+connect(fpsBox.FocusLost, function(enter)
+	if not enter then
+		return
+	end
+	local txt = fpsBox.Text:gsub("%s+", "")
+	if txt == "" or txt == "0" then
+		_G.TwinkFakeFps = 0
+		fpsBox.Text = ""
+		fpsStatus.Text = "off"
+		return
+	end
+	local n = tonumber(txt)
+	if not n then
+		fpsStatus.Text = "enter a number (e.g. 240)"
+		return
+	end
+	n = math.clamp(math.floor(n + 0.5), 1, 9999)
+	_G.TwinkFakeFps = n
+	fpsBox.Text = tostring(n)
+	fpsStatus.Text = haveHook and ("showing %d fps (overlay + GetRealPhysicsFPS)"):format(n)
+		or ("showing %d fps on the hub overlay only (no hookmetamethod)"):format(n)
+end)
+end -- FPS scope
 
 -- ========== AUTO TAB ==========
 -- Auto Hold: while on, holds the left mouse button down. Input into Roblox is executor-
@@ -4331,6 +4438,581 @@ H.AutoHold = {
 	end,
 }
 end -- Auto scope
+
+-- ========== LOGGING TAB ==========
+-- Two log windows: Chat Logs and J/L Logs (joins/leaves). Opened from the Logging tab's
+-- buttons, the `cl` command, or the `jll` command. Both loggers record from hub load whether
+-- or not their window is open, so opening one later still shows everything since you executed.
+-- Each log keeps the newest MAX_ENTRIES lines. Click a line to copy it.
+--
+-- About the "#"s: Roblox filters other players' messages on the SERVER, so this client only
+-- ever receives their already-hashed text -- there is no unfiltered copy to read. Your OWN
+-- message is local, though: it's captured here as you send it (before the filter), and once
+-- the server's copy comes back, a hashed one shows "(others saw: ###)" next to your original.
+-- Lines that arrive hashed are tagged [filtered].
+do
+local connect, COL, make, round, click, gui = H.connect, H.COL, H.make, H.round, H.click, H.gui
+local Players, player = H.Players, H.player
+local page = H.logPage
+
+local MAX_ENTRIES = 500
+local FILTER_HEX = "#E1A03C" -- amber: [filtered] tags
+local JOIN_HEX = "#50C86E"
+local LEAVE_HEX = "#DD4747"
+
+local function hex(c)
+	return "#" .. c:ToHex()
+end
+
+-- RichText escape for anything a player typed
+local function esc(s)
+	return (tostring(s):gsub("&", "&amp;"):gsub("<", "&lt;"):gsub(">", "&gt;"):gsub('"', "&quot;"))
+end
+
+-- TextChatService hands message text over pre-escaped for its RichText chat window
+local function unesc(s)
+	return (tostring(s):gsub("&lt;", "<"):gsub("&gt;", ">"):gsub("&quot;", '"'):gsub("&apos;", "'"):gsub("&amp;", "&"))
+end
+
+local function stamp()
+	return os.date("%I:%M:%S %p")
+end
+
+local function nameTag(plr, fallback)
+	if plr then
+		if plr.DisplayName ~= plr.Name then
+			return plr.DisplayName .. " (@" .. plr.Name .. ")"
+		end
+		return plr.Name
+	end
+	return fallback or "?"
+end
+
+-- One log = an entry list + a lazily built window. Entries are { time, rich, plain }; the
+-- row is (re)painted from them, so a chat entry can be updated after the server's copy lands.
+local function newLog(key, title)
+	local L = { entries = {}, order = 0, shown = false }
+
+	local function render(e)
+		if not L.scroll then
+			return
+		end
+		local text = '<font color="' .. hex(COL.sub) .. '">[' .. e.time .. "]</font> " .. e.rich
+		if e.row then
+			e.row.Text = text
+			return
+		end
+		L.order += 1
+		e.row = make("TextButton", {
+			Name = "Log_" .. L.order,
+			Size = UDim2.new(1, -5, 0, 0),
+			AutomaticSize = Enum.AutomaticSize.Y,
+			BackgroundTransparency = 1,
+			Font = Enum.Font.Gotham,
+			TextSize = 12,
+			TextColor3 = COL.text,
+			RichText = true,
+			Text = text,
+			TextWrapped = true,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Top,
+			AutoButtonColor = false,
+			LayoutOrder = L.order,
+		}, L.scroll)
+		-- plain :Connect, not the hub's connect: the row dies on Clear / overflow and takes it along
+		e.row.MouseButton1Click:Connect(function()
+			if setclipboard then
+				pcall(setclipboard, "[" .. e.time .. "] " .. e.plain)
+				H.notify({ title = title, text = "Line copied", kind = "success", duration = 1.5 })
+			end
+		end)
+	end
+
+	-- keep following the newest line, unless you've scrolled up to read
+	local function atBottom()
+		local s = L.scroll
+		return s and s.CanvasPosition.Y >= s.AbsoluteCanvasSize.Y - s.AbsoluteWindowSize.Y - 30
+	end
+	local function toBottom()
+		task.delay(0.05, function() -- AutomaticCanvasSize resizes a frame later
+			local s = L.scroll
+			if s then
+				s.CanvasPosition = Vector2.new(0, math.max(0, s.AbsoluteCanvasSize.Y - s.AbsoluteWindowSize.Y))
+			end
+		end)
+	end
+
+	function L.add(e)
+		e.time = e.time or stamp()
+		local follow = atBottom()
+		local list = L.entries
+		list[#list + 1] = e
+		if #list > MAX_ENTRIES then
+			local old = table.remove(list, 1)
+			if old.row then
+				old.row:Destroy()
+			end
+		end
+		render(e)
+		if follow then
+			toBottom()
+		end
+		if L.onChange then
+			L.onChange()
+		end
+		return e
+	end
+
+	L.update = render
+
+	function L.clear()
+		for _, e in ipairs(L.entries) do
+			if e.row then
+				e.row:Destroy()
+			end
+		end
+		L.entries = {}
+		if L.onChange then
+			L.onChange()
+		end
+	end
+
+	local function headerBtn(text, x, parent)
+		local b = make("TextButton", {
+			Size = UDim2.new(0, 50, 0, 20),
+			Position = UDim2.new(1, x, 0, 8),
+			BackgroundColor3 = COL.element,
+			Font = Enum.Font.GothamMedium,
+			TextSize = 11,
+			TextColor3 = COL.text,
+			Text = text,
+			AutoButtonColor = false,
+			BorderSizePixel = 0,
+		}, parent)
+		round(b, 6)
+		return b
+	end
+
+	local function build()
+		local win = make("Frame", {
+			Name = key,
+			Size = UDim2.new(0, 420, 0, 320),
+			Position = UDim2.new(0.5, -210, 0.5, -160),
+			BackgroundColor3 = COL.bg,
+			BorderSizePixel = 0,
+			Active = true,
+			Visible = false,
+		}, gui)
+		round(win, 10)
+		make("UIStroke", { Color = COL.stroke, Thickness = 1 }, win)
+		-- corner grip like the other windows; its UIScale is also what popIn/popOut animate,
+		-- and the size is saved per window in the config
+		H.makeResizable(win, 420, 320)
+
+		local bar = make("TextLabel", {
+			Size = UDim2.new(1, -180, 0, 34),
+			Position = UDim2.new(0, 14, 0, 2),
+			BackgroundTransparency = 1,
+			Font = Enum.Font.GothamBold,
+			TextSize = 15,
+			TextColor3 = COL.text,
+			Text = title,
+			TextXAlignment = Enum.TextXAlignment.Left,
+		}, win)
+		bar.Active = true
+
+		-- close only hides: the logger keeps recording and the window reopens where it was
+		H.chrome(win, {
+			header = 40,
+			title = bar,
+			onClose = function()
+				L.shown = false
+				win.Visible = false
+				if L.onChange then
+					L.onChange()
+				end
+			end,
+		})
+
+		local copyBtn = headerBtn("Copy", -170, win)
+		local clearBtn = headerBtn("Clear", -114, win)
+		connect(copyBtn.MouseButton1Click, function()
+			click()
+			if not setclipboard then
+				H.notify({ title = title, text = "No setclipboard in this executor", kind = "error" })
+				return
+			end
+			local lines = {}
+			for _, e in ipairs(L.entries) do
+				lines[#lines + 1] = "[" .. e.time .. "] " .. e.plain
+			end
+			pcall(setclipboard, table.concat(lines, "\n"))
+			H.notify({ title = title, text = #lines .. " lines copied", kind = "success" })
+		end)
+		connect(clearBtn.MouseButton1Click, function()
+			click()
+			L.clear()
+		end)
+
+		local scroll = make("ScrollingFrame", {
+			Size = UDim2.new(1, -20, 1, -50),
+			Position = UDim2.new(0, 10, 0, 40),
+			BackgroundColor3 = COL.element,
+			BorderSizePixel = 0,
+			ScrollBarThickness = 4,
+			ScrollBarImageColor3 = COL.sub,
+			CanvasSize = UDim2.new(0, 0, 0, 0),
+			AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		}, win)
+		round(scroll, 6)
+		make("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, scroll)
+		make("UIPadding", {
+			PaddingTop = UDim.new(0, 8),
+			PaddingBottom = UDim.new(0, 20),
+			PaddingLeft = UDim.new(0, 8),
+			PaddingRight = UDim.new(0, 8),
+		}, scroll)
+
+		L.win, L.scroll = win, scroll
+		for _, e in ipairs(L.entries) do -- everything logged before the first open
+			render(e)
+		end
+		H.makeDraggable(win, bar)
+		H.animateAll(win)
+	end
+
+	function L.toggle()
+		if not L.win then
+			build()
+		end
+		L.shown = not L.shown
+		if L.shown then
+			L.win.Visible = true
+			H.popIn(L.win)
+			toBottom()
+		else
+			H.popOut(L.win, function()
+				L.win.Visible = false
+			end)
+		end
+		return title .. (L.shown and " opened" or " closed")
+	end
+
+	return L
+end
+
+local Chat = newLog("ChatLogsUI", "Chat Logs")
+local JL = newLog("JLLogsUI", "J/L Logs")
+
+-- ---------------- chat capture ----------------
+local function looksFiltered(text)
+	return text:find("##", 1, true) ~= nil
+end
+
+-- (re)build a chat entry's text from its fields
+local function paintChat(e)
+	local tag, plainTag = "", ""
+	if e.channel then
+		tag = '<font color="' .. hex(COL.sub) .. '">[' .. e.channel .. "]</font> "
+		plainTag = "[" .. e.channel .. "] "
+	end
+	if e.filtered and not e.seenAs then
+		tag = tag .. '<font color="' .. FILTER_HEX .. '">[filtered]</font> '
+		plainTag = plainTag .. "[filtered] "
+	end
+	local body, plainBody = esc(e.text), e.text
+	if e.seenAs then
+		body = body .. ' <font color="' .. FILTER_HEX .. '">(others saw: ' .. esc(e.seenAs) .. ")</font>"
+		plainBody = plainBody .. " (others saw: " .. e.seenAs .. ")"
+	end
+	if e.note then
+		body = body .. ' <font color="' .. LEAVE_HEX .. '">(' .. esc(e.note) .. ")</font>"
+		plainBody = plainBody .. " (" .. e.note .. ")"
+	end
+	local nameCol = e.mine and hex(COL.accent) or hex(COL.text)
+	e.rich = tag .. '<b><font color="' .. nameCol .. '">' .. esc(e.who) .. ":</font></b> " .. body
+	e.plain = plainTag .. e.who .. ": " .. plainBody
+end
+
+local function logChat(e)
+	if e.filtered == nil then
+		e.filtered = looksFiltered(e.text)
+	end
+	paintChat(e)
+	return Chat.add(e)
+end
+
+-- your own messages, captured unfiltered as they're sent and waiting for the server's copy
+local pendingQueue, pendingById = {}, {}
+
+local function ownSent(text, id)
+	if text == "" or text:sub(1, 1) == _G.prefix then
+		return -- hub commands aren't chat
+	end
+	if id == "" then
+		id = nil
+	end
+	if id and pendingById[id] then
+		return -- already captured through the other signal
+	end
+	local last = pendingQueue[#pendingQueue]
+	if not id and last and last.text == text and os.clock() - last.sentAt < 1 then
+		return -- same line from the other signal, no id to match on
+	end
+	-- your original is never hashed; the server's copy decides that below
+	local e = logChat({ who = nameTag(player), text = text, mine = true, filtered = false, sentAt = os.clock() })
+	pendingQueue[#pendingQueue + 1] = e
+	if id then
+		e.id = id
+		pendingById[id] = e
+	end
+end
+
+-- the server's copy of your message came back: note what everyone else actually saw
+local function ownDelivered(text, id, failNote)
+	if text and text:sub(1, 1) == _G.prefix then
+		return -- a hub command that went out visibly; not one of your pending lines
+	end
+	if id == "" then
+		id = nil
+	end
+	local e = id and pendingById[id]
+	if not e then
+		-- oldest pending one still young enough to be this message
+		while pendingQueue[1] and os.clock() - pendingQueue[1].sentAt > 15 do
+			table.remove(pendingQueue, 1)
+		end
+		e = pendingQueue[1]
+	end
+	if not e then
+		if text and text ~= "" and text:sub(1, 1) ~= _G.prefix then
+			logChat({ who = nameTag(player), text = text, mine = true })
+		end
+		return
+	end
+	for i, p in ipairs(pendingQueue) do
+		if p == e then
+			table.remove(pendingQueue, i)
+			break
+		end
+	end
+	if e.id then
+		pendingById[e.id] = nil
+	end
+	if failNote then
+		e.note = failNote
+	elseif text and text ~= e.text then
+		e.seenAs = text
+	end
+	paintChat(e)
+	Chat.update(e)
+end
+
+local function channelTag(ch)
+	local n = ch and ch.Name or ""
+	if n == "" or n == "RBXGeneral" then
+		return nil
+	elseif n:find("^RBXTeam") then
+		return "team"
+	elseif n:find("^RBXWhisper") then
+		return "whisper"
+	elseif n == "RBXSystem" then
+		return "system"
+	end
+	return n
+end
+
+local TCS
+pcall(function()
+	TCS = game:GetService("TextChatService")
+end)
+local usesTCS = false
+pcall(function()
+	usesTCS = TCS and TCS.ChatVersion == Enum.ChatVersion.TextChatService
+end)
+
+if usesTCS then
+	-- fires on THIS client with your text before it goes to the server's filter
+	connect(TCS.SendingMessage, function(msg)
+		pcall(function()
+			ownSent(unesc(msg.Text), msg.MessageId)
+		end)
+	end)
+	connect(TCS.MessageReceived, function(msg)
+		pcall(function()
+			local src = msg.TextSource
+			if not src then
+				return -- system lines (join/leave live in J/L Logs)
+			end
+			local text = unesc(msg.Text)
+			local status = msg.Status
+			if src.UserId == player.UserId then
+				if status == Enum.TextChatMessageStatus.Sending then
+					ownSent(text, msg.MessageId) -- the local echo: still unfiltered
+				elseif status == nil or status == Enum.TextChatMessageStatus.Success then
+					ownDelivered(text, msg.MessageId)
+				else
+					ownDelivered(nil, msg.MessageId, "not delivered: " .. status.Name)
+				end
+				return
+			end
+			local plr = Players:GetPlayerByUserId(src.UserId)
+			logChat({ who = nameTag(plr, src.Name), text = text, channel = channelTag(msg.TextChannel) })
+		end)
+	end)
+else
+	-- legacy chat: your own line is raw on Chatted, everyone's filtered copy comes through
+	-- OnMessageDoneFiltering (yours included, which is how a hashed one gets noted)
+	connect(player.Chatted, function(msg)
+		ownSent(msg)
+	end)
+	local events = game:GetService("ReplicatedStorage"):FindFirstChild("DefaultChatSystemChatEvents")
+	local done = events and events:FindFirstChild("OnMessageDoneFiltering")
+	if done then
+		connect(done.OnClientEvent, function(data, channel)
+			pcall(function()
+				if type(data) ~= "table" or type(data.Message) ~= "string" then
+					return
+				end
+				local plr = data.SpeakerUserId and Players:GetPlayerByUserId(data.SpeakerUserId)
+					or (data.FromSpeaker and Players:FindFirstChild(data.FromSpeaker))
+				if plr == player then
+					ownDelivered(data.Message)
+					return
+				end
+				local ch = data.OriginalChannel or channel
+				logChat({
+					who = nameTag(plr, data.FromSpeaker),
+					text = data.Message,
+					channel = (ch and ch ~= "All") and tostring(ch) or nil,
+				})
+			end)
+		end)
+	else
+		-- no default chat remotes: fall back to each player's Chatted
+		local function watch(plr)
+			if plr ~= player then
+				connect(plr.Chatted, function(msg)
+					logChat({ who = nameTag(plr), text = msg })
+				end)
+			end
+		end
+		for _, p in ipairs(Players:GetPlayers()) do
+			watch(p)
+		end
+		connect(Players.PlayerAdded, watch)
+	end
+end
+
+-- ---------------- joins / leaves ----------------
+local joins, leaves = 0, 0
+local joinedAt = {} -- only for people we saw join, so "stayed" is never a guess
+
+local function duration(sec)
+	sec = math.floor(sec)
+	if sec >= 3600 then
+		return ("%dh %dm"):format(sec // 3600, (sec % 3600) // 60)
+	elseif sec >= 60 then
+		return ("%dm %ds"):format(sec // 60, sec % 60)
+	end
+	return sec .. "s"
+end
+
+JL.add({
+	rich = '<font color="' .. hex(COL.sub) .. '">logging started - ' .. #Players:GetPlayers() .. " in server</font>",
+	plain = "logging started - " .. #Players:GetPlayers() .. " in server",
+})
+
+connect(Players.PlayerAdded, function(plr)
+	joins += 1
+	joinedAt[plr] = os.clock()
+	local age = ""
+	pcall(function()
+		age = " - account " .. plr.AccountAge .. " days old"
+	end)
+	local who = nameTag(plr)
+	JL.add({
+		rich = '<font color="' .. JOIN_HEX .. '"><b>+ joined</b></font> ' .. esc(who)
+			.. '<font color="' .. hex(COL.sub) .. '">' .. esc(age) .. "</font>",
+		plain = "+ joined " .. who .. age,
+	})
+end)
+
+connect(Players.PlayerRemoving, function(plr)
+	if plr == player then
+		return
+	end
+	leaves += 1
+	local stayed = ""
+	if joinedAt[plr] then
+		stayed = " - stayed " .. duration(os.clock() - joinedAt[plr])
+		joinedAt[plr] = nil
+	end
+	local who = nameTag(plr)
+	JL.add({
+		rich = '<font color="' .. LEAVE_HEX .. '"><b>- left</b></font> ' .. esc(who)
+			.. '<font color="' .. hex(COL.sub) .. '">' .. esc(stayed) .. "</font>",
+		plain = "- left " .. who .. stayed,
+	})
+end)
+
+-- ---------------- the Logging tab page ----------------
+local function openRow(y, label, run)
+	H.row(page, y, label)
+	local status = make("TextLabel", {
+		Size = UDim2.new(1, -100, 0, 18),
+		Position = UDim2.new(0, 0, 0, y + 26),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.Gotham,
+		TextSize = 12,
+		TextColor3 = COL.sub,
+		Text = "",
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, page)
+	local btn = make("TextButton", {
+		Size = UDim2.new(0, 90, 0, 26),
+		Position = UDim2.new(1, -90, 0, y + 6),
+		BackgroundColor3 = COL.element,
+		Font = Enum.Font.GothamMedium,
+		TextSize = 12,
+		TextColor3 = COL.text,
+		Text = "Open",
+		AutoButtonColor = false,
+		BorderSizePixel = 0,
+	}, page)
+	round(btn, 6)
+	connect(btn.MouseButton1Click, function()
+		click()
+		run()
+	end)
+	return status, btn
+end
+
+local refreshCounts -- forward: the buttons below call it before it's defined
+
+-- the button label follows the window however it was opened/closed (button, command, red pill)
+local function toggler(L)
+	return function()
+		local msg = L.toggle()
+		refreshCounts()
+		return msg
+	end
+end
+
+local chatStatus, chatBtn = openRow(0, "Chat Logs", toggler(Chat))
+local jlStatus, jlBtn = openRow(60, "J/L Logs", toggler(JL))
+
+refreshCounts = function()
+	chatStatus.Text = #Chat.entries .. " messages logged  (" .. _G.prefix .. "cl)"
+	jlStatus.Text = joins .. " joins, " .. leaves .. " leaves  (" .. _G.prefix .. "jll)"
+	chatBtn.Text = Chat.shown and "Close" or "Open"
+	jlBtn.Text = JL.shown and "Close" or "Open"
+end
+Chat.onChange, JL.onChange = refreshCounts, refreshCounts
+refreshCounts()
+
+H.Logging = { toggleChat = toggler(Chat), toggleJL = toggler(JL), refresh = refreshCounts }
+end -- Logging scope
 
 -- ========== SETTINGS ==========
 -- Cog (bottom-left) opens a panel for theming + config save/load.
@@ -8334,6 +9016,7 @@ local function openHelp()
 	rows[#rows + 1] = { text = "TAB FEATURES (toggles in the window, not chat commands)", header = true }
 	rows[#rows + 1] = { text = "Larp > Stress Tester   -   toggle: local stress test, nudges every anchored map part (client-side only)" }
 	rows[#rows + 1] = { text = "Larp > Ping Spoofer   -   type ms in the box: fakes your ping readout + adds real delay to your own sends (client-side only)" }
+	rows[#rows + 1] = { text = "Larp > FPS Spoofer   -   type an fps in the box: shows it on the hub overlay + to GetRealPhysicsFPS (client-side only)" }
 	rows[#rows + 1] = { text = "Auto > Auto Hold   -   toggle: holds your left mouse button down until turned off" }
 	listWindow("HelpUI", "Twink Hub Commands", rows)
 end
@@ -8345,6 +9028,7 @@ end
 local SEARCH_FEATURES = {
 	{ title = "Stress Tester", sub = "Larp tab - local stress test (toggle)", search = "stress tester larp lag", tab = "Larp" },
 	{ title = "Ping Spoofer", sub = "Larp tab - fake ping + send delay", search = "ping spoofer latency larp", tab = "Larp" },
+	{ title = "FPS Spoofer", sub = "Larp tab - fake fps readout", search = "fps spoofer frame rate framerate larp", tab = "Larp" },
 	{ title = "Auto Hold", sub = "Auto tab - hold left click (toggle)", search = "auto hold click mouse auto", tab = "Auto" },
 }
 
@@ -10360,6 +11044,26 @@ add{
 		return "chat cleared"
 	end,
 }
+add{
+	name = "cl",
+	alias = { "chatlogs", "chatlog" },
+	group = "Chat",
+	help = "Open/close the Chat Logs window (Logging tab)",
+	bindable = true,
+	run = function()
+		return H.Logging.toggleChat()
+	end,
+}
+add{
+	name = "jll",
+	alias = { "jllogs", "joinlogs" },
+	group = "Players",
+	help = "Open/close the J/L Logs window: joins + leaves (Logging tab)",
+	bindable = true,
+	run = function()
+		return H.Logging.toggleJL()
+	end,
+}
 
 -- ---------------- Scripts ----------------
 -- These URLs point at long-standing community utilities; if one 404s, swap the URL.
@@ -11227,6 +11931,7 @@ end)
 _G.ScriptHubCleanup = function()
 	chatActive = false -- leave the __namecall hook installed but transparent (can't un-hook cleanly)
 	_G.TwinkFakePingMs = 0 -- same deal for the ping hook: make it transparent
+	_G.TwinkFakeFps = 0 -- and the FPS spoofer's
 	if H.autoHoldRelease then pcall(H.autoHoldRelease) end -- don't leave LMB stuck down
 	for _, c in ipairs(conns) do
 		c:Disconnect()
@@ -11439,6 +12144,10 @@ connect(RunService.RenderStepped, function(dt)
 
 	if elapsed >= 0.5 then
 		local fps = math.floor(frames / elapsed + 0.5)
+		local fake = _G.TwinkFakeFps -- Larp > FPS Spoofer
+		if fake and fake > 0 then
+			fps = fake + math.random(-1, 1)
+		end
 
 		fpsValue.Text = tostring(fps)
 
