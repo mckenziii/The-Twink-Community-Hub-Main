@@ -4098,6 +4098,10 @@ end -- Ping scope
 --   1) workspace:GetRealPhysicsFPS() is hooked to report your number (with a +-1 wobble so it
 --      reads like a live counter), so game UI / scripts that ask the engine see it.
 --   2) the hub's own FPS overlay shows it too (it reads _G.TwinkFakeFps).
+--   3) on-screen FPS text the GAME draws ("FPS: 238.9", "Top FPS: 240.5", "FPS: 0") is
+--      rewritten every time the game updates it: any text on your own character (e.g. the
+--      head stats sign in place 18695865484) plus fps-named labels in your PlayerGui.
+--      That's what you see; whether others see it depends on how the game sends the number.
 -- What it can't touch: a game that counts frames itself (RenderStepped ticks or 1/dt) still
 -- sees your real rate -- faking dt would also break every movement/physics script using it.
 -- For a REAL change to your frame rate use the `fpscap` command.
@@ -4183,9 +4187,91 @@ connect(fpsBox.FocusLost, function(enter)
 	n = math.clamp(math.floor(n + 0.5), 1, 9999)
 	_G.TwinkFakeFps = n
 	fpsBox.Text = tostring(n)
-	fpsStatus.Text = haveHook and ("showing %d fps (overlay + GetRealPhysicsFPS)"):format(n)
-		or ("showing %d fps on the hub overlay only (no hookmetamethod)"):format(n)
+	if H.fpsRepaint then
+		H.fpsRepaint()
+	end
+	fpsStatus.Text = ("showing %d fps (overlay + game fps text%s)"):format(n, haveHook and " + GetRealPhysicsFPS" or "")
 end)
+
+-- ---- rewrite the game's own FPS text ----
+-- matches "FPS: 238.9", "Top FPS: 240.5", "FPS 60" -- but not "FPS Limiter" (needs a number)
+local Players, player = H.Players, H.player
+local written = setmetatable({}, { __mode = "k" }) -- label -> the text WE last wrote
+
+local function spoofText(t, fake)
+	local pre, num, post = t:match("^(.-[Ff][Pp][Ss]:?%s*)(%d[%d%.]*)(.*)$")
+	if not pre then
+		return nil
+	end
+	-- "Top FPS" sits just above the live wobble so it reads like a real peak
+	local v = pre:lower():find("top") and (fake + 1) or (fake + (math.random() * 2 - 1))
+	local s = num:find(".", 1, true) and ("%.1f"):format(v) or tostring(math.floor(v + 0.5))
+	return pre .. s .. post
+end
+
+local function apply(label)
+	local fake = _G.TwinkFakeFps
+	if not (fake and fake > 0) or label.Text == written[label] then
+		return -- off, or this change is our own write coming back around
+	end
+	local new = spoofText(label.Text, fake)
+	if new then
+		written[label] = new
+		label.Text = new
+	end
+end
+
+local hooked = setmetatable({}, { __mode = "k" })
+local function watch(o)
+	if hooked[o] or not (o:IsA("TextLabel") or o:IsA("TextButton") or o:IsA("TextBox")) then
+		return
+	end
+	hooked[o] = true
+	-- plain :Connect: the label's own lifetime owns it, so it goes away when the label does
+	o:GetPropertyChangedSignal("Text"):Connect(function()
+		apply(o)
+	end)
+	apply(o)
+end
+
+-- your character (head signs etc.): every text object, since the game owns their wording
+local function watchChar(char)
+	for _, o in ipairs(char:GetDescendants()) do
+		watch(o)
+	end
+	connect(char.DescendantAdded, watch)
+end
+if player.Character then
+	watchChar(player.Character)
+end
+connect(player.CharacterAdded, watchChar)
+
+-- PlayerGui: only fps-ish labels (by name or text), so we don't hook every label in the game
+local function watchGuiItem(o)
+	if (o:IsA("TextLabel") or o:IsA("TextButton")) and (o.Name:lower():find("fps") or tostring(o.Text):lower():find("fps")) then
+		watch(o)
+	end
+end
+task.spawn(function()
+	local pg = player:WaitForChild("PlayerGui", 30)
+	if not pg then
+		return
+	end
+	for _, o in ipairs(pg:GetDescendants()) do
+		watchGuiItem(o)
+	end
+	connect(pg.DescendantAdded, watchGuiItem)
+end)
+
+-- turning it on (or changing the number) repaints right away instead of waiting for the game
+H.fpsRepaint = function()
+	for o in pairs(hooked) do
+		if o.Parent then
+			written[o] = nil
+			apply(o)
+		end
+	end
+end
 end -- FPS scope
 
 -- ========== AUTO TAB ==========
