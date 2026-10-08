@@ -3991,6 +3991,8 @@ end -- Larp scope
 -- Two effects, both on THIS client only:
 --   1) GetNetworkPing is hooked to report the typed value, so the hub's own ping readout
 --      (and any in-game UI that reads it) shows your number.
+--   1b) the game's own ping text and the ping in stat tables it sends the server are swapped
+--      too -- that lives in the FPS Spoofer block below, which handles both numbers.
 --   2) your OWN outgoing FireServer / InvokeServer calls are delayed by that many ms, so the
 --      latency is real round-trip, not just a cosmetic number. checkcaller() keeps the hub's
 --      own sends untouched. There is no "server-side" knob: the server derives your ping from
@@ -4089,7 +4091,10 @@ connect(pingBox.FocusLost, function(enter)
 	end
 	_G.TwinkFakePingMs = n
 	pingBox.Text = tostring(n)
-	pingStatus.Text = ("reporting %d ms + delaying your sends by %d ms"):format(n, n)
+	if H.fpsRepaint then
+		H.fpsRepaint() -- the game's own "Ping: x ms" text (shared with the FPS Spoofer below)
+	end
+	pingStatus.Text = ("showing %d ms everywhere + delaying your sends %d ms"):format(n, n)
 end)
 end -- Ping scope
 
@@ -4102,6 +4107,13 @@ end -- Ping scope
 --      rewritten every time the game updates it: any text on your own character (e.g. the
 --      head stats sign in place 18695865484) plus fps-named labels in your PlayerGui.
 --      That's what you see; whether others see it depends on how the game sends the number.
+--   4) what the SERVER hears: games that report your stats send a table like
+--      { FPS = 36.9, Ping = ..., RAM = ... } (place 18695865484: RequestData:FireServer every
+--      second, which feeds the head sign everyone sees). Any outgoing table with an fps-named
+--      number has it swapped for yours ("top"/"max" fps keys get the peak). The game's own
+--      table is copied, never edited in place.
+-- The Ping Spoofer rides the same two paths (3 + 4): "Ping: 136.8 ms" text and ping-named
+-- keys in outgoing stat tables get _G.TwinkFakePingMs, so other players see your number too.
 -- What it can't touch: a game that counts frames itself (RenderStepped ticks or 1/dt) still
 -- sees your real rate -- faking dt would also break every movement/physics script using it.
 -- For a REAL change to your frame rate use the `fpscap` command.
@@ -4112,15 +4124,83 @@ local page = H.larpPage
 
 _G.TwinkFakeFps = _G.TwinkFakeFps or 0 -- 0 = off; read live by the hook + the overlay
 
+-- the number for one fps-named key: peaks sit just above the live wobble, one decimal like
+-- the games that report it
+local function fakeFor(key, fake)
+	local k = key:lower()
+	local v = (k:find("top") or k:find("max") or k:find("peak")) and (fake + 1) or (fake + (math.random() * 2 - 1))
+	return math.floor(v * 10 + 0.5) / 10
+end
+
+-- exact names only: "ping" is the tail of too many unrelated words (mapping, jumping...)
+local PING_KEYS = {
+	ping = true, networkping = true, currentping = true, avgping = true,
+	averageping = true, serverping = true, latency = true,
+}
+
+-- the fake ping in the same unit the game used: games send ms (139.16) or seconds (0.139)
+local function fakePing(orig, ms)
+	local v = ms + (math.random() * 4 - 2)
+	if orig > 0 and orig < 5 then
+		return v / 1000
+	end
+	return math.floor(v * 10 + 0.5) / 10
+end
+
+-- a copy of `t` with its fps/ping numbers swapped, or nil if it has none
+local function spoofTable(t, fps, ping)
+	local copy
+	for k, v in pairs(t) do
+		if type(k) == "string" and type(v) == "number" then
+			local lk = k:lower()
+			local new
+			if fps > 0 and lk:find("fps") then
+				new = fakeFor(k, fps)
+			elseif ping > 0 and PING_KEYS[lk] then
+				new = fakePing(v, ping)
+			end
+			if new then
+				copy = copy or table.clone(t)
+				copy[k] = new
+			end
+		end
+	end
+	return copy
+end
+
 local haveHook = hookmetamethod and getnamecallmethod
-if haveHook and not _G.TwinkFpsHook then
-	_G.TwinkFpsHook = true
+-- versioned guard: a re-executed hub with a newer hook installs it over an older one
+-- (the older one is still chained underneath, but it only ever answered GetRealPhysicsFPS)
+if haveHook and _G.TwinkFpsHook ~= 3 then
+	_G.TwinkFpsHook = 3
 	pcall(function()
 		local old
 		old = hookmetamethod(game, "__namecall", function(self, ...)
-			local fps = _G.TwinkFakeFps
-			if fps and fps > 0 and getnamecallmethod() == "GetRealPhysicsFPS" then
-				return fps + (math.random() * 2 - 1)
+			local fps = _G.TwinkFakeFps or 0
+			local ping = _G.TwinkFakePingMs or 0
+			if fps > 0 or ping > 0 then
+				local method = getnamecallmethod()
+				if method == "GetRealPhysicsFPS" then
+					if fps > 0 then
+						return fps + (math.random() * 2 - 1)
+					end
+				elseif (method == "FireServer" or method == "InvokeServer")
+					and not (checkcaller and checkcaller())
+				then
+					local args = table.pack(...)
+					local changed = false
+					for i = 1, args.n do
+						if type(args[i]) == "table" then
+							local copy = spoofTable(args[i], fps, ping)
+							if copy then
+								args[i], changed = copy, true
+							end
+						end
+					end
+					if changed then
+						return old(self, table.unpack(args, 1, args.n))
+					end
+				end
 			end
 			return old(self, ...)
 		end)
@@ -4190,31 +4270,44 @@ connect(fpsBox.FocusLost, function(enter)
 	if H.fpsRepaint then
 		H.fpsRepaint()
 	end
-	fpsStatus.Text = ("showing %d fps (overlay + game fps text%s)"):format(n, haveHook and " + GetRealPhysicsFPS" or "")
+	fpsStatus.Text = haveHook and ("showing %d fps (overlay, game fps text + what the game reports)"):format(n)
+		or ("showing %d fps (overlay + game fps text; no hookmetamethod)"):format(n)
 end)
 
--- ---- rewrite the game's own FPS text ----
--- matches "FPS: 238.9", "Top FPS: 240.5", "FPS 60" -- but not "FPS Limiter" (needs a number)
+-- ---- rewrite the game's own FPS / ping text ----
+-- matches "FPS: 238.9", "Top FPS: 240.5", "FPS 60", "Ping: 136.8 ms" -- but not "FPS Limiter"
+-- or "Ping Spoofer" (a number has to follow)
 local Players, player = H.Players, H.player
 local written = setmetatable({}, { __mode = "k" }) -- label -> the text WE last wrote
 
-local function spoofText(t, fake)
-	local pre, num, post = t:match("^(.-[Ff][Pp][Ss]:?%s*)(%d[%d%.]*)(.*)$")
-	if not pre then
-		return nil
+local function fmt(num, v)
+	return num:find(".", 1, true) and ("%.1f"):format(v) or tostring(math.floor(v + 0.5))
+end
+
+local function spoofText(t, fps, ping)
+	if fps > 0 then
+		local pre, num, post = t:match("^(.-[Ff][Pp][Ss]:?%s*)(%d[%d%.]*)(.*)$")
+		if pre then
+			-- "Top FPS" sits just above the live wobble so it reads like a real peak
+			local v = pre:lower():find("top") and (fps + 1) or (fps + (math.random() * 2 - 1))
+			return pre .. fmt(num, v) .. post
+		end
 	end
-	-- "Top FPS" sits just above the live wobble so it reads like a real peak
-	local v = pre:lower():find("top") and (fake + 1) or (fake + (math.random() * 2 - 1))
-	local s = num:find(".", 1, true) and ("%.1f"):format(v) or tostring(math.floor(v + 0.5))
-	return pre .. s .. post
+	if ping > 0 then
+		local pre, num, post = t:match("^(.-[Pp][Ii][Nn][Gg]:?%s*)(%d[%d%.]*)(.*)$")
+		if pre then
+			return pre .. fmt(num, ping + (math.random() * 4 - 2)) .. post
+		end
+	end
+	return nil
 end
 
 local function apply(label)
-	local fake = _G.TwinkFakeFps
-	if not (fake and fake > 0) or label.Text == written[label] then
+	local fps, ping = _G.TwinkFakeFps or 0, _G.TwinkFakePingMs or 0
+	if (fps <= 0 and ping <= 0) or label.Text == written[label] then
 		return -- off, or this change is our own write coming back around
 	end
-	local new = spoofText(label.Text, fake)
+	local new = spoofText(label.Text, fps, ping)
 	if new then
 		written[label] = new
 		label.Text = new
@@ -4246,9 +4339,13 @@ if player.Character then
 end
 connect(player.CharacterAdded, watchChar)
 
--- PlayerGui: only fps-ish labels (by name or text), so we don't hook every label in the game
+-- PlayerGui: only fps/ping-ish labels (by name or text), so we don't hook every label in the game
+local function statish(s)
+	s = s:lower()
+	return s:find("fps") or s:find("ping")
+end
 local function watchGuiItem(o)
-	if (o:IsA("TextLabel") or o:IsA("TextButton")) and (o.Name:lower():find("fps") or tostring(o.Text):lower():find("fps")) then
+	if (o:IsA("TextLabel") or o:IsA("TextButton")) and (statish(o.Name) or statish(tostring(o.Text))) then
 		watch(o)
 	end
 end
