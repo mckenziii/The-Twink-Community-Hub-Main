@@ -1331,7 +1331,8 @@ end -- Notifications scope
 -- ========== CREDITS ==========
 -- Centered splash: shown once on load for ~5s, and any time via the `credits` command. Pops
 -- in from the middle of the screen, fades out on its own, and can be clicked away early.
--- Exposed as H.credits(duration); nothing depends back on it.
+-- Exposed as H.credits(duration). The same card also backs H.fabCredits(fabName, duration),
+-- the credits popup the Fab tools show when they load.
 do
 local gui, COL, make, round, connect = H.gui, H.COL, H.make, H.round, H.connect
 local TweenService = H.TweenService
@@ -1339,7 +1340,8 @@ local VERSION = H.VERSION
 
 local current -- the live splash, if one is up
 
-local function credits(duration)
+-- t = { title, line1, line2, footer }: the four text rows of the card
+local function splash(t, duration)
 	duration = tonumber(duration) or 5
 	if current then
 		current:Destroy()
@@ -1371,7 +1373,7 @@ local function credits(duration)
 		Font = Enum.Font.GothamBold,
 		TextSize = 23,
 		TextColor3 = COL.text,
-		Text = "The Twink Community Hub",
+		Text = t.title,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		ZIndex = 61,
 	}, card)
@@ -1392,7 +1394,7 @@ local function credits(duration)
 		Font = Enum.Font.GothamMedium,
 		TextSize = 15,
 		TextColor3 = COL.accent,
-		Text = "Made by synfulfox & Vertxxy",
+		Text = t.line1,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		ZIndex = 61,
 	}, card)
@@ -1403,7 +1405,7 @@ local function credits(duration)
 		Font = Enum.Font.Gotham,
 		TextSize = 12,
 		TextColor3 = COL.sub,
-		Text = "discord:  Syn - @synfulfox__	Vertxxy - @vertxxy",
+		Text = t.line2,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		ZIndex = 61,
 	}, card)
@@ -1414,7 +1416,7 @@ local function credits(duration)
 		Font = Enum.Font.Gotham,
 		TextSize = 11,
 		TextColor3 = COL.sub,
-		Text = VERSION,
+		Text = t.footer,
 		TextXAlignment = Enum.TextXAlignment.Center,
 		ZIndex = 61,
 	}, card)
@@ -1460,7 +1462,27 @@ local function credits(duration)
 	return card
 end
 
+local function credits(duration)
+	return splash({
+		title = "The Twink Community Hub",
+		line1 = "Made by synfulfox & Vertxxy (TTCH Stealer)",
+		line2 = "discord:  Syn - @synfulfox__	Vertxxy - @vertxxy",
+		footer = VERSION,
+	}, duration)
+end
+
+-- Fab builds are made by unicorn.man; their Roblox profile link gets copied alongside
+local function fabCredits(fabName, duration)
+	return splash({
+		title = fabName or "Fab",
+		line1 = "Fab Credits: unicorn.man",
+		line2 = "discord:  @unicorn.man	Roblox profile link copied to clipboard",
+		footer = "click to dismiss",
+	}, duration)
+end
+
 H.credits = credits
+H.fabCredits = fabCredits
 end -- Credits scope
 
 
@@ -3479,6 +3501,9 @@ make("UIPadding", {
 -- add a tool by giving it a name + run function; unset slots stay placeholders
 local slots = 16
 
+-- every tool whose name ends in "Fab" copies this link + shows the Fab credits card when it loads
+local FAB_CREDIT_LINK = "https://www.roblox.com/users/9306062616/profile"
+
 local toolDefs = {
 
 	[1] = {
@@ -3688,6 +3713,11 @@ for i = 1, slots do
 			local ok, err = runTool(def)
 			if not ok then
 				warn("[Tools] " .. tostring(def.name) .. " failed: " .. tostring(err))
+			elseif def.name and string.find(def.name, "Fab$") then
+				if setclipboard then
+					pcall(setclipboard, FAB_CREDIT_LINK)
+				end
+				H.fabCredits(def.name, 6)
 			end
 		end
 	end)
