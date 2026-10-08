@@ -11,7 +11,7 @@ import urllib.parse
 REPO = os.path.dirname(os.path.abspath(__file__))
 ANIM_DIR = os.path.join(REPO, "animations")
 BASE = ("https://raw.githubusercontent.com/mckenziii/"
-        "The-Twink-Community-Hub/refs/heads/main/animations/")
+        "ttch-reanim-and-version-validator/refs/heads/main/animations/")
 MANIFEST_NAME = "list.lua"
 
 
@@ -22,7 +22,7 @@ def esc_key(s):
 def main():
     files = sorted(
         f for f in os.listdir(ANIM_DIR)
-        if f.lower().endswith(".lua") and f != MANIFEST_NAME
+        if f.lower().endswith(".lua") and f not in (MANIFEST_NAME, "animations.lua")  # skip the manifests themselves
     )
     rows = []
     for f in files:
