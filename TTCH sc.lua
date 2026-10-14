@@ -1104,6 +1104,16 @@ do
 		end)
 	end
 
+	local DOGS_PLACE_ID = 0 -- TODO: set to Dogs' place ID (0 = tab keeps the "Dogs" label)
+	do
+		local sec, btn = sectioned(Games.add(DOGS_PLACE_ID, "Dogs"))
+
+		sec("Main (anti-cheat can ban, use at own risk)")
+		btn("Open Dogs menu (Inf Stamina + Scan)", function()
+			H.runCommand("dogs") -- loads Games/dogs.lua, see the Scripts commands
+		end)
+	end
+
 	-- share so later feature blocks can add game tabs / switch modes:
 	--   local page = H.Games.add(placeId, "Fallback"); then build sections/buttons on `page`
 	H.Games = Games
@@ -16583,6 +16593,14 @@ add{
 	help = "Load a remote-event logger",
 	run = function()
 		return loadUrl("https://raw.githubusercontent.com/78n/SimpleSpy/master/SimpleSpySource.lua")
+	end,
+}
+add{
+	name = "dogs",
+	group = "Scripts",
+	help = "Load the Dogs game script (Inf Stamina + Scan)",
+	run = function()
+		return loadUrl("https://raw.githubusercontent.com/mckenziii/The-Twink-Community-Hub/refs/heads/main/Games/dogs.lua")
 	end,
 }
 add{
