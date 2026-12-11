@@ -1479,33 +1479,42 @@ end
 _G._ReanimDeserializeAnimData = deserializeAnimData
 
 local _customAnimsLoaded = false
+-- emotes come from the main repo once it's public, from the old public repo until then
+local PRESET_BASE = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/"
+do
+    local main = "https://raw.githubusercontent.com/mckenziii/The-Twink-Community-Hub-Main-Privated/refs/heads/main/"
+    local ok, body = pcall(function() return game:HttpGet(main .. "version.txt") end)
+    if ok and type(body) == "string" and not body:find("^404") then
+        PRESET_BASE = main .. "animations/"
+    end
+end
 local presetList = {
-    ["Freestylin'"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Freestylin%27.lua",
-    ["Floss"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Floss.lua", 
-    ["Orange Justice"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Orange%20Justice.lua",
-    ["Take The L"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Take%20The%20L.lua",
-    ["Default Dance"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Default%20Dance.lua",
-    ["Gangnam Style"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Gangnam%20Style.lua",
-    ["Macarena"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Macarena.lua",
-    ["Thriller"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Thriller.lua",
-    ["Moonwalk"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Moonwalk.lua",
-    ["Robot"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Robot.lua",
-    ["Twerk"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Twerk.lua",
-    ["Dab"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Dab.lua",
-    ["Salute"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Salute.lua",
-    ["Wave"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Wave.lua",
-    ["Clap"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Clap.lua",
-    ["Cheer"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Cheer.lua",
-    ["Laugh"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Laugh.lua",
-    ["Point"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Point.lua",
-    ["Shrug"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Shrug.lua",
-    ["Swim"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Swim.lua",
-    ["Sit"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Sit.lua",
-    ["Lay Down"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Lay%20Down.lua",
-    ["Sleep"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Sleep.lua",
-    ["Crouch"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Crouch.lua",
-    ["Pray"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Pray.lua",
-    ["Meditation"] = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/animations/Meditation.lua"
+    ["Freestylin'"] = PRESET_BASE .. "Freestylin%27.lua",
+    ["Floss"] = PRESET_BASE .. "Floss.lua", 
+    ["Orange Justice"] = PRESET_BASE .. "Orange%20Justice.lua",
+    ["Take The L"] = PRESET_BASE .. "Take%20The%20L.lua",
+    ["Default Dance"] = PRESET_BASE .. "Default%20Dance.lua",
+    ["Gangnam Style"] = PRESET_BASE .. "Gangnam%20Style.lua",
+    ["Macarena"] = PRESET_BASE .. "Macarena.lua",
+    ["Thriller"] = PRESET_BASE .. "Thriller.lua",
+    ["Moonwalk"] = PRESET_BASE .. "Moonwalk.lua",
+    ["Robot"] = PRESET_BASE .. "Robot.lua",
+    ["Twerk"] = PRESET_BASE .. "Twerk.lua",
+    ["Dab"] = PRESET_BASE .. "Dab.lua",
+    ["Salute"] = PRESET_BASE .. "Salute.lua",
+    ["Wave"] = PRESET_BASE .. "Wave.lua",
+    ["Clap"] = PRESET_BASE .. "Clap.lua",
+    ["Cheer"] = PRESET_BASE .. "Cheer.lua",
+    ["Laugh"] = PRESET_BASE .. "Laugh.lua",
+    ["Point"] = PRESET_BASE .. "Point.lua",
+    ["Shrug"] = PRESET_BASE .. "Shrug.lua",
+    ["Swim"] = PRESET_BASE .. "Swim.lua",
+    ["Sit"] = PRESET_BASE .. "Sit.lua",
+    ["Lay Down"] = PRESET_BASE .. "Lay%20Down.lua",
+    ["Sleep"] = PRESET_BASE .. "Sleep.lua",
+    ["Crouch"] = PRESET_BASE .. "Crouch.lua",
+    ["Pray"] = PRESET_BASE .. "Pray.lua",
+    ["Meditation"] = PRESET_BASE .. "Meditation.lua"
 }
 local AnimationList      = {}
 for name, url in pairs(presetList) do

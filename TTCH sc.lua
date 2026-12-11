@@ -1,3 +1,11 @@
+--[[
+The Twink Community Hub
+Required Notice: Copyright (c) 2026 Synfulfox__ and Vertxxy
+Required Notice: TTCH Src by Synfulfox__ and Vertxxy
+PolyForm Noncommercial License 1.0.0: https://polyformproject.org/licenses/noncommercial/1.0.0
+Free to use, change and share, but not to sell. Keep the notices above in every copy.
+]]
+
 -- LocalScript (StarterPlayerScripts)
 -- Script Hub: CFrame Speed + Gravity
 -- K = hide/show GUI
@@ -67,18 +75,18 @@ end
 
 local VERSION = "Unknown"
 
-local url = "https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/version.txt?t="
-	.. os.time()
-
 local req = (syn and syn.request) or http_request or request
 
-local response = req({
-	Url = url,
-	Method = "GET",
-})
-
-if response and response.Body then
-	VERSION = response.Body:match("^%s*(.-)%s*$") -- trim the ends only; keeps "v3.0 (note)" spaced
+-- the main repo first; the old public repo covers us while the main one is private (404)
+for _, base in ipairs({
+	"https://raw.githubusercontent.com/mckenziii/The-Twink-Community-Hub-Main-Privated/refs/heads/main/",
+	"https://raw.githubusercontent.com/mckenziii/ttch-reanim-and-version-validator/refs/heads/main/",
+}) do
+	local ok, response = pcall(req, { Url = base .. "version.txt?t=" .. os.time(), Method = "GET" })
+	if ok and response and response.Body and (response.StatusCode or 200) == 200 and not response.Body:find("^404") then
+		VERSION = response.Body:match("^%s*(.-)%s*$") -- trim the ends only; keeps "v3.0 (note)" spaced
+		break
+	end
 end
 
 print("Loaded Version:", VERSION)
@@ -2177,6 +2185,246 @@ end
 H.credits = credits
 H.fabCredits = fabCredits
 end -- Credits scope
+
+-- ========== SOURCE CREDIT + LICENSE ==========
+-- Two lines under the hub's bottom-left corner: who wrote it, and the license (click to read it).
+-- The hub only runs while both are there and unedited. Checked before every command, every
+-- 5 seconds, and once per run against credits.txt in the credits repo.
+do
+local gui, main, COL, make, round, click, connect = H.gui, H.main, H.COL, H.make, H.round, H.click, H.connect
+
+-- Plain text only: it's compared, never run, so this link can't put code in anyone's game.
+local CREDITS_URL = "https://raw.githubusercontent.com/mckenziii/TTCH-Src-tampering-checker/main/credits.txt"
+
+local credit = make("TextLabel", {
+	Name = "SourceCredit",
+	Size = UDim2.new(1, -20, 0, 14),
+	Position = UDim2.new(0, 10, 1, 4),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.GothamMedium,
+	TextSize = 11,
+	TextColor3 = COL.text,
+	TextStrokeTransparency = 0.6, -- readable over the game
+	Text = "TTCH Src by Synfulfox__ and Vertxxy",
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, main)
+
+local license = make("TextButton", {
+	Name = "SourceLicense",
+	Size = UDim2.new(1, -20, 0, 13),
+	Position = UDim2.new(0, 10, 1, 18),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.Gotham,
+	TextSize = 10,
+	TextColor3 = COL.text,
+	TextStrokeTransparency = 0.6,
+	Text = "PolyForm Noncommercial 1.0.0: free to use and change, not to sell",
+	TextXAlignment = Enum.TextXAlignment.Left,
+	AutoButtonColor = false,
+}, main)
+license:SetAttribute("NoAnim", true) -- no hover outline, it's a line of text
+
+local LICENSE_TEXT = [==[
+Required Notice: Copyright (c) 2026 Synfulfox__ and Vertxxy
+Required Notice: TTCH Src by Synfulfox__ and Vertxxy
+
+PolyForm Noncommercial License 1.0.0
+
+https://polyformproject.org/licenses/noncommercial/1.0.0
+
+Acceptance
+
+In order to get any license under these terms, you must agree to them as both strict obligations and conditions to all your licenses.
+
+Copyright License
+
+The licensor grants you a copyright license for the software to do everything you might do with the software that would otherwise infringe the licensor's copyright in it for any permitted purpose. However, you may only distribute the software according to Distribution License and make changes or new works based on the software according to Changes and New Works License.
+
+Distribution License
+
+The licensor grants you an additional copyright license to distribute copies of the software. Your license to distribute covers distributing the software with changes and new works permitted by Changes and New Works License.
+
+Notices
+
+You must ensure that anyone who gets a copy of any part of the software from you also gets a copy of these terms or the URL for them above, as well as copies of any plain-text lines beginning with `Required Notice:` that the licensor provided with the software. For example:
+
+Required Notice: Copyright Yoyodyne, Inc. (http://example.com)
+
+Changes and New Works License
+
+The licensor grants you an additional copyright license to make changes and new works based on the software for any permitted purpose.
+
+Patent License
+
+The licensor grants you a patent license for the software that covers patent claims the licensor can license, or becomes able to license, that you would infringe by using the software.
+
+Noncommercial Purposes
+
+Any noncommercial purpose is a permitted purpose.
+
+Personal Uses
+
+Personal use for research, experiment, and testing for the benefit of public knowledge, personal study, private entertainment, hobby projects, amateur pursuits, or religious observance, without any anticipated commercial application, is use for a permitted purpose.
+
+Noncommercial Organizations
+
+Use by any charitable organization, educational institution, public research organization, public safety or health organization, environmental protection organization, or government institution is use for a permitted purpose regardless of the source of funding or obligations resulting from the funding.
+
+Fair Use
+
+You may have "fair use" rights for the software under the law. These terms do not limit them.
+
+No Other Rights
+
+These terms do not allow you to sublicense or transfer any of your licenses to anyone else, or prevent the licensor from granting licenses to anyone else. These terms do not imply any other licenses.
+
+Patent Defense
+
+If you make any written claim that the software infringes or contributes to infringement of any patent, your patent license for the software granted under these terms ends immediately. If your company makes such a claim, your patent license ends immediately for work on behalf of your company.
+
+Violations
+
+The first time you are notified in writing that you have violated any of these terms, or done anything with the software not covered by your licenses, your licenses can nonetheless continue if you come into full compliance with these terms, and take practical steps to correct past violations, within 32 days of receiving notice. Otherwise, all your licenses end immediately.
+
+No Liability
+
+As far as the law allows, the software comes as is, without any warranty or condition, and the licensor will not be liable to you for any damages arising out of these terms or the use or nature of the software, under any kind of legal claim.
+
+Definitions
+
+The licensor is the individual or entity offering these terms, and the software is the software the licensor makes available under these terms.
+
+You refers to the individual or entity agreeing to these terms.
+
+Your company is any legal entity, sole proprietorship, or other kind of organization that you work for, plus all organizations that have control over, are under the control of, or are under common control with that organization. Control means ownership of substantially all the assets of an entity, or the power to direct its management and policies by vote, contract, or otherwise. Control can be direct or indirect.
+
+Your licenses are all the licenses granted to you for the software under these terms.
+
+Use means anything you do with the software requiring one of your licenses.
+]==]
+
+H.openLicense = function()
+	local existing = gui:FindFirstChild("LicenseUI")
+	if existing then
+		H.popOut(existing, function() existing:Destroy() end)
+		return
+	end
+	local f = make("Frame", {
+		Name = "LicenseUI",
+		Size = UDim2.new(0, 400, 0, 380),
+		Position = UDim2.new(0.5, -200, 0.5, -190),
+		BackgroundColor3 = COL.bg,
+		BorderSizePixel = 0,
+		Active = true,
+	}, gui)
+	round(f, 10)
+	make("UIStroke", { Color = COL.stroke, Thickness = 1 }, f)
+	H.makeResizable(f, 400, 380)
+	local title = make("TextLabel", {
+		Size = UDim2.new(1, -70, 0, 34),
+		Position = UDim2.new(0, 14, 0, 2),
+		BackgroundTransparency = 1,
+		Font = Enum.Font.GothamBold,
+		TextSize = 15,
+		TextColor3 = COL.text,
+		Text = "License",
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, f)
+	title.Active = true
+	H.chrome(f, { header = 38, title = title })
+	local sc = make("ScrollingFrame", {
+		Size = UDim2.new(1, -24, 1, -56),
+		Position = UDim2.new(0, 14, 0, 42),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 4,
+		ScrollBarImageColor3 = COL.sub,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+	}, f)
+	make("TextLabel", {
+		Size = UDim2.new(1, -10, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundTransparency = 1,
+		Font = Enum.Font.Gotham,
+		TextSize = 12,
+		TextColor3 = COL.text,
+		Text = LICENSE_TEXT,
+		TextWrapped = true,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Top,
+	}, sc)
+	H.makeDraggable(f, title)
+	H.animateAll(f)
+	H.popIn(f)
+end
+connect(license.MouseButton1Click, function()
+	click()
+	H.openLicense()
+end)
+
+-- checksums of the texts, so rewording them trips it as well as deleting them
+local function sum(text)
+	local h = 5381
+	for i = 1, #text do
+		h = (h * 33 + text:byte(i)) % 4294967296
+	end
+	return h
+end
+local function shown(o, total)
+	return o.Parent == main and o.Visible and o.TextTransparency <= 0.3 and o.TextSize >= 9 and sum(o.Text) == total
+end
+
+local legalOk = sum(LICENSE_TEXT) == 3657359689
+local remoteOk = true -- only a credits.txt that loads AND disagrees turns this off
+
+H.creditOk = function()
+	return legalOk and remoteOk and shown(credit, 806996548) and shown(license, 1469192262)
+end
+
+H.creditFail = function()
+	warn("[TTCH] the source credit or license was removed or changed, so the hub shut off. TTCH Src by Synfulfox__ and Vertxxy")
+	if _G.ScriptHubCleanup then
+		pcall(_G.ScriptHubCleanup)
+	end
+	if gui.Parent then
+		gui:Destroy()
+	end
+end
+
+-- credits.txt holds "credit=<text>" and "license=<text>" lines; any listed one counts, so old
+-- copies keep working if the wording ever changes. If GitHub is down, the repo is missing or the
+-- file has neither line, the checks above still apply but nobody gets locked out.
+local function checkRemote()
+	local ok, body = pcall(function()
+		return game:HttpGet(CREDITS_URL .. "?t=" .. os.time())
+	end)
+	if not ok or type(body) ~= "string" then
+		return
+	end
+	local allowed, found = { credit = {}, license = {} }, { credit = false, license = false }
+	for line in body:gmatch("[^\r\n]+") do
+		local key, value = line:match("^%s*(%l+)%s*=%s*(.-)%s*$")
+		if key and allowed[key] and value ~= "" then
+			allowed[key][value], found[key] = true, true
+		end
+	end
+	if found.credit and found.license then
+		remoteOk = (allowed.credit[credit.Text] and allowed.license[license.Text]) == true
+	end
+end
+
+task.spawn(function()
+	checkRemote()
+	while gui.Parent and main.Parent do
+		if not H.creditOk() then
+			H.creditFail()
+			return
+		end
+		task.wait(5)
+	end
+end)
+end -- Source credit scope
 
 
 -- ========== SPEED TAB ==========
@@ -17202,6 +17450,14 @@ add{
 	end,
 }
 add{
+	name = "license",
+	group = "Hub",
+	help = "Read the TTCH license",
+	run = function()
+		H.openLicense()
+	end,
+}
+add{
 	name = "credits",
 	alias = { "cred" },
 	group = "Hub",
@@ -18837,6 +19093,12 @@ end
 
 -- ---------------- dispatch ----------------
 hubRunCommand = function(input)
+	if not (H.creditOk and H.creditOk()) then
+		if H.creditFail then
+			H.creditFail()
+		end
+		return
+	end
 	input = (input or ""):gsub("^%s+", ""):gsub("%s+$", "")
 	if input:sub(1, 1) == _G.prefix then -- tolerate the chat-style prefix
 		input = input:sub(2)
