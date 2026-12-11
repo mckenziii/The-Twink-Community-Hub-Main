@@ -2166,7 +2166,7 @@ end
 local function credits(duration)
 	return splash({
 		title = "The Twink Community Hub",
-		line1 = "Made by synfulfox & Vertxxy (TTCH Stealer)",
+		line1 = "Made by synfulfox & Vertxxy",
 		line2 = "discord:  Syn - @synfulfox__	Vertxxy - @vertxxy",
 		footer = VERSION,
 	}, duration)
