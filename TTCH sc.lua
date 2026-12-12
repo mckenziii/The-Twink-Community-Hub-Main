@@ -12122,7 +12122,7 @@ end -- Auto scope
 do
 local COL, make, round, click, connect = H.COL, H.make, H.round, H.click, H.connect
 local RunService, UIS, player, Players = H.RunService, H.UIS, H.player, H.Players
-local gui = H.gui
+local gui, guiHost = H.gui, H.guiHost
 -- the tab page is only ~122px tall; wrap the controls in a scroll frame so the lower rows
 -- (hold key, team check) never clip. Everything below parents into `page`.
 local page = make("ScrollingFrame", {
@@ -12131,7 +12131,7 @@ local page = make("ScrollingFrame", {
 	BorderSizePixel = 0,
 	ScrollBarThickness = 3,
 	ScrollBarImageColor3 = COL.sub,
-	CanvasSize = UDim2.new(0, 0, 0, 248),
+	CanvasSize = UDim2.new(0, 0, 0, 280),
 }, H.universalPage)
 
 local Aim = {
@@ -12141,13 +12141,57 @@ local Aim = {
 	wallCheck = true,  -- raycast: don't lock onto a target behind a wall
 	fov = 200,         -- lock radius: max pixels from the crosshair to be eligible
 	smoothness = 0.5,  -- 0 = instant snap, higher = slower/smoother (capped ~0.95)
-	holdKey = nil,     -- KeyCode name string (rebindable); nil = unset
+	showCircle = true, -- draw the FOV ring on screen
+	-- key/mouse bindings, each a descriptor table or nil:
+	--   { kind = "key",   code = Enum.KeyCode }        or
+	--   { kind = "mouse", type = Enum.UserInputType }   (MouseButton1/2/3)
+	toggleInput = nil, -- press to flip on/off
+	holdInput = nil,   -- locks while held
 }
+
+-- a short readable label for a binding descriptor ("E", "M1", "-" ...)
+local function inputName(desc)
+	if not desc then return "-" end
+	if desc.kind == "mouse" then
+		if desc.type == Enum.UserInputType.MouseButton1 then return "M1" end
+		if desc.type == Enum.UserInputType.MouseButton2 then return "M2" end
+		if desc.type == Enum.UserInputType.MouseButton3 then return "M3" end
+		return "Mouse"
+	end
+	return desc.code and desc.code.Name or "-"
+end
 
 local camera = workspace.CurrentCamera
 connect(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
 	camera = workspace.CurrentCamera
 end)
+
+-- on-screen FOV ring: shows the lock radius, centred on the crosshair. Its own ScreenGui with
+-- IgnoreGuiInset so (0.5,0.5) lands on the true viewport centre (where WorldToViewportPoint
+-- measures from). Diameter = 2 * lock radius.
+local fovGui = make("ScreenGui", {
+	Name = "AimFovGui",
+	IgnoreGuiInset = true,
+	ResetOnSpawn = false,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+}, guiHost)
+local fovCircle = make("Frame", {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
+	Size = UDim2.new(0, Aim.fov * 2, 0, Aim.fov * 2),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+}, fovGui)
+make("UICorner", { CornerRadius = UDim.new(1, 0) }, fovCircle)
+local fovStroke = make("UIStroke", { Color = COL.accent, Thickness = 1.5, Transparency = 0.15 }, fovCircle)
+H.themeRefreshers[#H.themeRefreshers + 1] = function()
+	fovStroke.Color = COL.accent
+end
+local function updateCircle()
+	fovCircle.Size = UDim2.new(0, Aim.fov * 2, 0, Aim.fov * 2)
+	fovGui.Enabled = Aim.showCircle
+end
+updateCircle()
 
 -- target must be alive, have a Head, not be us, and (optionally) not share our team
 local function headOf(plr)
@@ -12265,7 +12309,8 @@ local _, fireToggle = H.makeSwitch(page, 0, false, function(state)
 	refreshStatus()
 end)
 
--- TOGGLE key: uses the hub bind system (keydown fires the `aimlock` command -> fireToggle)
+-- TOGGLE key: handled locally (not the hub bind system) so a mouse button can bind to it too.
+-- Press it to flip on/off. The `aimlock`/`aim` chat command still toggles the same state.
 local awaitingToggleKey = false
 H.row(page, 52, "Toggle key")
 local toggleKeyBtn = make("TextButton", {
@@ -12280,18 +12325,18 @@ local toggleKeyBtn = make("TextButton", {
 	BorderSizePixel = 0,
 }, page)
 round(toggleKeyBtn, 6)
-H.keyRefreshers[#H.keyRefreshers + 1] = function()
+local function refreshToggleKey()
 	if not awaitingToggleKey then
-		toggleKeyBtn.Text = H.keyFor("aimlock")
+		toggleKeyBtn.Text = inputName(Aim.toggleInput)
 	end
 end
 connect(toggleKeyBtn.MouseButton1Click, function()
 	click()
 	awaitingToggleKey = true
-	toggleKeyBtn.Text = "press key"
+	toggleKeyBtn.Text = "press key / mouse"
 end)
 
--- HOLD key: separate from the bind system because it needs keyUP too (release = stop locking)
+-- HOLD key: locks only while held (needs the release event too). Accepts a key or mouse button.
 local awaitingHoldKey = false
 H.row(page, 84, "Hold key")
 local holdKeyBtn = make("TextButton", {
@@ -12308,14 +12353,13 @@ local holdKeyBtn = make("TextButton", {
 round(holdKeyBtn, 6)
 local function refreshHoldKey()
 	if not awaitingHoldKey then
-		holdKeyBtn.Text = Aim.holdKey or "-"
+		holdKeyBtn.Text = inputName(Aim.holdInput)
 	end
 end
-H.keyRefreshers[#H.keyRefreshers + 1] = refreshHoldKey
 connect(holdKeyBtn.MouseButton1Click, function()
 	click()
 	awaitingHoldKey = true
-	holdKeyBtn.Text = "press key"
+	holdKeyBtn.Text = "press key / mouse"
 end)
 
 -- Team check switch
@@ -12350,13 +12394,21 @@ connect(fovBox.FocusLost, function()
 		Aim.fov = math.clamp(math.floor(n + 0.5), 10, 2000)
 	end
 	fovBox.Text = tostring(Aim.fov)
+	updateCircle() -- resize the ring to match
+end)
+
+-- Show FOV circle switch
+H.row(page, 212, "Show FOV circle")
+H.makeSwitch(page, 212, true, function(state)
+	Aim.showCircle = state
+	updateCircle()
 end)
 
 -- Smoothness: 0 = instant snap, up to 0.95 = very smooth glide
-H.row(page, 212, "Smoothness (0-0.95)")
+H.row(page, 244, "Smoothness (0-0.95)")
 local smBox = make("TextBox", {
 	Size = UDim2.new(0, 90, 0, 26),
-	Position = UDim2.new(1, -90, 0, 210),
+	Position = UDim2.new(1, -90, 0, 242),
 	BackgroundColor3 = COL.element,
 	Font = Enum.Font.Gotham,
 	TextSize = 13,
@@ -12386,30 +12438,54 @@ local function isMod(kc)
 	return false
 end
 
-connect(UIS.InputBegan, function(i, gameProcessed)
-	if i.UserInputType ~= Enum.UserInputType.Keyboard then
-		return
+-- does input event `i` match a stored binding descriptor?
+local function inputMatches(i, desc)
+	if not desc then return false end
+	if desc.kind == "mouse" then
+		return i.UserInputType == desc.type
 	end
-	local kc = i.KeyCode
-	-- capturing a rebind: grab the key and don't let it also trigger anything
+	return i.UserInputType == Enum.UserInputType.Keyboard and i.KeyCode == desc.code
+end
+
+-- turn an InputBegan into a binding descriptor, or nil if it can't be bound (modifier/other)
+local function descFromInput(i)
+	local t = i.UserInputType
+	if t == Enum.UserInputType.Keyboard then
+		if isMod(i.KeyCode) then return nil end
+		return { kind = "key", code = i.KeyCode }
+	elseif t == Enum.UserInputType.MouseButton1
+		or t == Enum.UserInputType.MouseButton2
+		or t == Enum.UserInputType.MouseButton3 then
+		return { kind = "mouse", type = t }
+	end
+	return nil
+end
+
+connect(UIS.InputBegan, function(i, gameProcessed)
+	-- capturing a rebind: grab the key/mouse button and don't let it trigger anything else
 	if awaitingToggleKey then
-		if isMod(kc) then return end
+		local d = descFromInput(i)
+		if not d then return end
 		awaitingToggleKey = false
-		H.setBind("aimlock", kc.Name) -- toggle key runs through the bind system
+		Aim.toggleInput = d
+		refreshToggleKey()
 		return
 	end
 	if awaitingHoldKey then
-		if isMod(kc) then return end
+		local d = descFromInput(i)
+		if not d then return end
 		awaitingHoldKey = false
-		Aim.holdKey = kc.Name
+		Aim.holdInput = d
 		refreshHoldKey()
 		return
 	end
-	-- live hold key: engage while held. Skip if typing in a box or the game consumed it.
-	if gameProcessed or UIS:GetFocusedTextBox() then
-		return
+	if UIS:GetFocusedTextBox() then
+		return -- don't fire while typing in a box
 	end
-	if Aim.holdKey and kc.Name == Aim.holdKey then
+	if inputMatches(i, Aim.toggleInput) then
+		fireToggle()
+	end
+	if inputMatches(i, Aim.holdInput) then
 		Aim.holding = true
 		ensureBind()
 		refreshStatus()
@@ -12417,8 +12493,7 @@ connect(UIS.InputBegan, function(i, gameProcessed)
 end)
 
 connect(UIS.InputEnded, function(i)
-	if i.UserInputType == Enum.UserInputType.Keyboard
-		and Aim.holdKey and i.KeyCode.Name == Aim.holdKey then
+	if inputMatches(i, Aim.holdInput) then
 		Aim.holding = false
 		ensureBind()
 		refreshStatus()
@@ -12431,9 +12506,12 @@ H.Aimlock = {
 	isOn = function()
 		return Aim.toggledOn
 	end,
-	stop = function() -- cleanup hook: drop the camera lock so we don't keep driving it
+	stop = function() -- cleanup hook: drop the camera lock and remove the FOV ring
 		Aim.toggledOn, Aim.holding = false, false
 		ensureBind()
+		if fovGui then
+			fovGui:Destroy()
+		end
 	end,
 }
 end -- Universal scope
