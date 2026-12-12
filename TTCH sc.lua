@@ -12131,13 +12131,16 @@ local page = make("ScrollingFrame", {
 	BorderSizePixel = 0,
 	ScrollBarThickness = 3,
 	ScrollBarImageColor3 = COL.sub,
-	CanvasSize = UDim2.new(0, 0, 0, 150),
+	CanvasSize = UDim2.new(0, 0, 0, 248),
 }, H.universalPage)
 
 local Aim = {
 	toggledOn = false, -- flipped by the switch / toggle key / aimlock command
 	holding = false,   -- true while the hold key is down
 	teamCheck = true,
+	wallCheck = true,  -- raycast: don't lock onto a target behind a wall
+	fov = 200,         -- lock radius: max pixels from the crosshair to be eligible
+	smoothness = 0.5,  -- 0 = instant snap, higher = slower/smoother (capped ~0.95)
 	holdKey = nil,     -- KeyCode name string (rebindable); nil = unset
 }
 
@@ -12161,7 +12164,21 @@ local function friendly(plr)
 	return player.Team ~= nil and plr.Team == player.Team
 end
 
--- nearest valid player to the crosshair (smallest on-screen distance from viewport centre)
+-- clear line of sight from the camera to the target's head? Ray excludes our own character and
+-- the target's, so any hit in between is a wall/obstacle -> blocked.
+local function visible(head)
+	local cam = camera
+	if not cam then return true end
+	local origin = cam.CFrame.Position
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Exclude
+	params.FilterDescendantsInstances = { player.Character, head.Parent }
+	local result = workspace:Raycast(origin, head.Position - origin, params)
+	return result == nil
+end
+
+-- nearest valid player to the crosshair: on screen, within the lock radius, and (optionally)
+-- not a teammate and not behind a wall
 local function pickTarget()
 	local cam = camera
 	if not cam then return nil end
@@ -12174,7 +12191,7 @@ local function pickTarget()
 				local sp, onScreen = cam:WorldToViewportPoint(head.Position)
 				if onScreen and sp.Z > 0 then
 					local d = (Vector2.new(sp.X, sp.Y) - centre).Magnitude
-					if d < bestDist then
+					if d <= Aim.fov and d < bestDist and (not Aim.wallCheck or visible(head)) then
 						best, bestDist = head, d
 					end
 				end
@@ -12187,7 +12204,7 @@ end
 -- bind/unbind the aim render step based on whether anything is engaging it
 local BIND = "TTCHAimlock"
 local bound = false
-local function aimStep()
+local function aimStep(dt)
 	if not gui.Parent then -- hub was unloaded; stop driving the camera
 		pcall(function() RunService:UnbindFromRenderStep(BIND) end)
 		bound = false
@@ -12196,7 +12213,15 @@ local function aimStep()
 	local cam = camera
 	local target = pickTarget()
 	if cam and target then
-		cam.CFrame = CFrame.new(cam.CFrame.Position, target.Position)
+		local goal = CFrame.new(cam.CFrame.Position, target.Position)
+		local s = Aim.smoothness
+		if s <= 0 then
+			cam.CFrame = goal -- instant snap
+		else
+			-- frame-rate-independent ease: keep fraction `s` of the gap per 1/60s frame
+			local alpha = 1 - s ^ ((dt or 1 / 60) * 60)
+			cam.CFrame = cam.CFrame:Lerp(goal, alpha)
+		end
 	end
 end
 local function ensureBind()
@@ -12297,6 +12322,56 @@ end)
 H.row(page, 116, "Team check (skip teammates)")
 H.makeSwitch(page, 116, true, function(state)
 	Aim.teamCheck = state
+end)
+
+-- Wall check switch
+H.row(page, 148, "Wall check (skip behind walls)")
+H.makeSwitch(page, 148, true, function(state)
+	Aim.wallCheck = state
+end)
+
+-- Lock radius: how close to the crosshair (in pixels) a player must be to get locked
+H.row(page, 180, "Lock radius (px)")
+local fovBox = make("TextBox", {
+	Size = UDim2.new(0, 90, 0, 26),
+	Position = UDim2.new(1, -90, 0, 178),
+	BackgroundColor3 = COL.element,
+	Font = Enum.Font.Gotham,
+	TextSize = 13,
+	TextColor3 = COL.text,
+	Text = tostring(Aim.fov),
+	ClearTextOnFocus = false,
+	BorderSizePixel = 0,
+}, page)
+round(fovBox, 6)
+connect(fovBox.FocusLost, function()
+	local n = tonumber(fovBox.Text)
+	if n then
+		Aim.fov = math.clamp(math.floor(n + 0.5), 10, 2000)
+	end
+	fovBox.Text = tostring(Aim.fov)
+end)
+
+-- Smoothness: 0 = instant snap, up to 0.95 = very smooth glide
+H.row(page, 212, "Smoothness (0-0.95)")
+local smBox = make("TextBox", {
+	Size = UDim2.new(0, 90, 0, 26),
+	Position = UDim2.new(1, -90, 0, 210),
+	BackgroundColor3 = COL.element,
+	Font = Enum.Font.Gotham,
+	TextSize = 13,
+	TextColor3 = COL.text,
+	Text = tostring(Aim.smoothness),
+	ClearTextOnFocus = false,
+	BorderSizePixel = 0,
+}, page)
+round(smBox, 6)
+connect(smBox.FocusLost, function()
+	local n = tonumber(smBox.Text)
+	if n then
+		Aim.smoothness = math.clamp(n, 0, 0.95)
+	end
+	smBox.Text = tostring(Aim.smoothness)
 end)
 
 local MOD_IGNORE = {
