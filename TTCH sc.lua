@@ -844,6 +844,7 @@ local toolsPage = makeTab("Tools")
 H.larpPage = makeTab("Larp") -- straight onto H: the core chunk can't spare another local
 H.autoPage = makeTab("Auto")
 H.logPage = makeTab("Logging")
+H.universalPage = makeTab("Universal")
 
 -- The Debug tab is gated to specific user IDs: for anyone else it's never even created, so
 -- there's no UI to find.
@@ -12112,6 +12113,256 @@ H.AutoHold = {
 }
 end -- Auto scope
 
+-- ========== UNIVERSAL TAB ==========
+-- Client-side aimlock: points YOUR OWN camera at the nearest valid player to your crosshair,
+-- aiming at their Head. It only moves your camera, so it works on any game -- no server script.
+-- Two independent, rebindable keys drive it: a TOGGLE key (press to keep it on/off) and a HOLD
+-- key (locks only while held). Team Check skips players on your own team. The aim runs on a
+-- render step bound just after the default camera so it reliably overrides it.
+do
+local COL, make, round, click, connect = H.COL, H.make, H.round, H.click, H.connect
+local RunService, UIS, player, Players = H.RunService, H.UIS, H.player, H.Players
+local gui = H.gui
+-- the tab page is only ~122px tall; wrap the controls in a scroll frame so the lower rows
+-- (hold key, team check) never clip. Everything below parents into `page`.
+local page = make("ScrollingFrame", {
+	Size = UDim2.new(1, 0, 1, 0),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ScrollBarThickness = 3,
+	ScrollBarImageColor3 = COL.sub,
+	CanvasSize = UDim2.new(0, 0, 0, 150),
+}, H.universalPage)
+
+local Aim = {
+	toggledOn = false, -- flipped by the switch / toggle key / aimlock command
+	holding = false,   -- true while the hold key is down
+	teamCheck = true,
+	holdKey = nil,     -- KeyCode name string (rebindable); nil = unset
+}
+
+local camera = workspace.CurrentCamera
+connect(workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+	camera = workspace.CurrentCamera
+end)
+
+-- target must be alive, have a Head, not be us, and (optionally) not share our team
+local function headOf(plr)
+	local char = plr.Character
+	if not char then return nil end
+	local hum = char:FindFirstChildOfClass("Humanoid")
+	if not hum or hum.Health <= 0 then return nil end
+	return char:FindFirstChild("Head")
+end
+
+local function friendly(plr)
+	if not Aim.teamCheck then return false end
+	if player.Neutral or plr.Neutral then return false end
+	return player.Team ~= nil and plr.Team == player.Team
+end
+
+-- nearest valid player to the crosshair (smallest on-screen distance from viewport centre)
+local function pickTarget()
+	local cam = camera
+	if not cam then return nil end
+	local centre = cam.ViewportSize / 2
+	local best, bestDist = nil, math.huge
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= player and not friendly(plr) then
+			local head = headOf(plr)
+			if head then
+				local sp, onScreen = cam:WorldToViewportPoint(head.Position)
+				if onScreen and sp.Z > 0 then
+					local d = (Vector2.new(sp.X, sp.Y) - centre).Magnitude
+					if d < bestDist then
+						best, bestDist = head, d
+					end
+				end
+			end
+		end
+	end
+	return best
+end
+
+-- bind/unbind the aim render step based on whether anything is engaging it
+local BIND = "TTCHAimlock"
+local bound = false
+local function aimStep()
+	if not gui.Parent then -- hub was unloaded; stop driving the camera
+		pcall(function() RunService:UnbindFromRenderStep(BIND) end)
+		bound = false
+		return
+	end
+	local cam = camera
+	local target = pickTarget()
+	if cam and target then
+		cam.CFrame = CFrame.new(cam.CFrame.Position, target.Position)
+	end
+end
+local function ensureBind()
+	local want = Aim.toggledOn or Aim.holding
+	if want and not bound then
+		-- +1 over the default camera's priority so our CFrame wins for the frame
+		RunService:BindToRenderStep(BIND, Enum.RenderPriority.Camera.Value + 1, aimStep)
+		bound = true
+	elseif not want and bound then
+		pcall(function() RunService:UnbindFromRenderStep(BIND) end)
+		bound = false
+	end
+end
+
+H.row(page, 0, "Aimlock")
+local status = make("TextLabel", {
+	Size = UDim2.new(1, 0, 0, 18),
+	Position = UDim2.new(0, 0, 0, 28),
+	BackgroundTransparency = 1,
+	Font = Enum.Font.Gotham,
+	TextSize = 12,
+	TextColor3 = COL.sub,
+	Text = "off",
+	TextXAlignment = Enum.TextXAlignment.Left,
+	TextWrapped = true,
+}, page)
+
+local function describe()
+	if Aim.holding then return "locking (hold key)" end
+	if Aim.toggledOn then return "locking (toggled on)" end
+	return "off"
+end
+local function refreshStatus()
+	status.Text = describe()
+end
+
+-- makeSwitch returns (setter, toggle); we only need the toggle (fired by the key/command)
+local _, fireToggle = H.makeSwitch(page, 0, false, function(state)
+	Aim.toggledOn = state
+	ensureBind()
+	refreshStatus()
+end)
+
+-- TOGGLE key: uses the hub bind system (keydown fires the `aimlock` command -> fireToggle)
+local awaitingToggleKey = false
+H.row(page, 52, "Toggle key")
+local toggleKeyBtn = make("TextButton", {
+	Size = UDim2.new(0, 90, 0, 26),
+	Position = UDim2.new(1, -90, 0, 50),
+	BackgroundColor3 = COL.element,
+	Font = Enum.Font.GothamMedium,
+	TextSize = 12,
+	TextColor3 = COL.text,
+	Text = "-",
+	AutoButtonColor = false,
+	BorderSizePixel = 0,
+}, page)
+round(toggleKeyBtn, 6)
+H.keyRefreshers[#H.keyRefreshers + 1] = function()
+	if not awaitingToggleKey then
+		toggleKeyBtn.Text = H.keyFor("aimlock")
+	end
+end
+connect(toggleKeyBtn.MouseButton1Click, function()
+	click()
+	awaitingToggleKey = true
+	toggleKeyBtn.Text = "press key"
+end)
+
+-- HOLD key: separate from the bind system because it needs keyUP too (release = stop locking)
+local awaitingHoldKey = false
+H.row(page, 84, "Hold key")
+local holdKeyBtn = make("TextButton", {
+	Size = UDim2.new(0, 90, 0, 26),
+	Position = UDim2.new(1, -90, 0, 82),
+	BackgroundColor3 = COL.element,
+	Font = Enum.Font.GothamMedium,
+	TextSize = 12,
+	TextColor3 = COL.text,
+	Text = "-",
+	AutoButtonColor = false,
+	BorderSizePixel = 0,
+}, page)
+round(holdKeyBtn, 6)
+local function refreshHoldKey()
+	if not awaitingHoldKey then
+		holdKeyBtn.Text = Aim.holdKey or "-"
+	end
+end
+H.keyRefreshers[#H.keyRefreshers + 1] = refreshHoldKey
+connect(holdKeyBtn.MouseButton1Click, function()
+	click()
+	awaitingHoldKey = true
+	holdKeyBtn.Text = "press key"
+end)
+
+-- Team check switch
+H.row(page, 116, "Team check (skip teammates)")
+H.makeSwitch(page, 116, true, function(state)
+	Aim.teamCheck = state
+end)
+
+local MOD_IGNORE = {
+	Enum.KeyCode.LeftShift, Enum.KeyCode.RightShift,
+	Enum.KeyCode.LeftControl, Enum.KeyCode.RightControl,
+	Enum.KeyCode.LeftAlt, Enum.KeyCode.RightAlt, Enum.KeyCode.Unknown,
+}
+local function isMod(kc)
+	for _, m in ipairs(MOD_IGNORE) do
+		if kc == m then return true end
+	end
+	return false
+end
+
+connect(UIS.InputBegan, function(i, gameProcessed)
+	if i.UserInputType ~= Enum.UserInputType.Keyboard then
+		return
+	end
+	local kc = i.KeyCode
+	-- capturing a rebind: grab the key and don't let it also trigger anything
+	if awaitingToggleKey then
+		if isMod(kc) then return end
+		awaitingToggleKey = false
+		H.setBind("aimlock", kc.Name) -- toggle key runs through the bind system
+		return
+	end
+	if awaitingHoldKey then
+		if isMod(kc) then return end
+		awaitingHoldKey = false
+		Aim.holdKey = kc.Name
+		refreshHoldKey()
+		return
+	end
+	-- live hold key: engage while held. Skip if typing in a box or the game consumed it.
+	if gameProcessed or UIS:GetFocusedTextBox() then
+		return
+	end
+	if Aim.holdKey and kc.Name == Aim.holdKey then
+		Aim.holding = true
+		ensureBind()
+		refreshStatus()
+	end
+end)
+
+connect(UIS.InputEnded, function(i)
+	if i.UserInputType == Enum.UserInputType.Keyboard
+		and Aim.holdKey and i.KeyCode.Name == Aim.holdKey then
+		Aim.holding = false
+		ensureBind()
+		refreshStatus()
+	end
+end)
+
+-- exported so the `aimlock` command (and a bound toggle key) drive the same state
+H.Aimlock = {
+	toggle = fireToggle,
+	isOn = function()
+		return Aim.toggledOn
+	end,
+	stop = function() -- cleanup hook: drop the camera lock so we don't keep driving it
+		Aim.toggledOn, Aim.holding = false, false
+		ensureBind()
+	end,
+}
+end -- Universal scope
+
 -- ========== LOGGING TAB ==========
 -- Two log windows: Chat Logs and J/L Logs (joins/leaves). Opened from the Logging tab's
 -- buttons, the `cl` command, or the `jll` command. Both loggers record from hub load whether
@@ -16694,6 +16945,7 @@ local function openHelp()
 	rows[#rows + 1] = { text = "Larp > Ping Spoofer   -   type ms in the box: fakes your ping readout + adds real delay to your own sends (client-side only)" }
 	rows[#rows + 1] = { text = "Larp > FPS Spoofer   -   type an fps in the box: shows it on the hub overlay + to GetRealPhysicsFPS (client-side only)" }
 	rows[#rows + 1] = { text = "Auto > Auto Hold   -   toggle: holds your left mouse button down until turned off" }
+	rows[#rows + 1] = { text = "Universal > Aimlock   -   locks your camera onto the nearest player (Head). Toggle key or hold key, both rebindable; Team Check skips teammates" }
 	listWindow("HelpUI", "Twink Hub Commands", rows)
 end
 
@@ -16706,6 +16958,7 @@ local SEARCH_FEATURES = {
 	{ title = "Ping Spoofer", sub = "Larp tab - fake ping + send delay", search = "ping spoofer latency larp", tab = "Larp" },
 	{ title = "FPS Spoofer", sub = "Larp tab - fake fps readout", search = "fps spoofer frame rate framerate larp", tab = "Larp" },
 	{ title = "Auto Hold", sub = "Auto tab - hold left click (toggle)", search = "auto hold click mouse auto", tab = "Auto" },
+	{ title = "Aimlock", sub = "Universal tab - lock camera onto nearest player", search = "aimlock aim lock aimbot camera universal", tab = "Universal" },
 }
 
 local function openSearch()
@@ -17847,6 +18100,20 @@ add{
 			return "auto hold: no virtual-input API in this executor"
 		end
 		return "auto hold " .. (H.AutoHold.isOn() and "on" or "off")
+	end,
+}
+add{
+	name = "aimlock",
+	alias = { "aim" },
+	group = "Combat",
+	help = "Lock your camera onto the nearest player (toggle)",
+	bindable = true,
+	run = function()
+		if not (H.Aimlock and H.Aimlock.toggle) then
+			return "aimlock unavailable"
+		end
+		H.Aimlock.toggle()
+		return "aimlock " .. (H.Aimlock.isOn() and "on" or "off")
 	end,
 }
 
@@ -19675,6 +19942,7 @@ _G.ScriptHubCleanup = function()
 	_G.TwinkFakePingMs = 0 -- same deal for the ping hook: make it transparent
 	_G.TwinkFakeFps = 0 -- and the FPS spoofer's
 	if H.autoHoldRelease then pcall(H.autoHoldRelease) end -- don't leave LMB stuck down
+	if H.Aimlock and H.Aimlock.stop then pcall(H.Aimlock.stop) end -- release the camera lock
 	for _, c in ipairs(conns) do
 		c:Disconnect()
 	end
